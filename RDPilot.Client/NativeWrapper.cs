@@ -172,6 +172,21 @@ public static class NativeWrapper
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void rdp_session_clipboard_set_local_text(IntPtr session, [MarshalAs(UnmanagedType.LPUTF8Str)] string? text);
 
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool rdp_session_present(
+        IntPtr session,
+        IntPtr dest,
+        int destStride,
+        int destWidth,
+        int destHeight,
+        out int dirtyX,
+        out int dirtyY,
+        out int dirtyWidth,
+        out int dirtyHeight,
+        out int fbWidth,
+        out int fbHeight);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool SetDllDirectory(string lpPathName);
 

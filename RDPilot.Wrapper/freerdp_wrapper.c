@@ -4,12 +4,6 @@ static BOOL on_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cmd
 static BOOL on_end_paint(rdpContext* context);
 static BOOL on_desktop_resize(rdpContext* context);
 static bool is_graphics_pipeline_mode(rendering_mode mode);
-static bool is_surface_renderer_mode(rendering_mode mode);
-static UINT on_gfx_open(RdpgfxClientContext* context, BOOL* do_caps_advertise, BOOL* do_frame_acks);
-static UINT on_gfx_caps_confirm(RdpgfxClientContext* context, const RDPGFX_CAPS_CONFIRM_PDU* capsConfirm);
-static UINT on_gfx_surface_command(RdpgfxClientContext* context, const RDPGFX_SURFACE_COMMAND* cmd);
-static UINT on_gfx_update_surface_area(RdpgfxClientContext* context, UINT16 surfaceId, UINT32 nrRects, const RECTANGLE_16* rects);
-static UINT on_gfx_end_frame(RdpgfxClientContext* context, const RDPGFX_END_FRAME_PDU* endFrame);
 
 rdp_session* session_from_context(rdpContext* context)
 {
@@ -92,17 +86,17 @@ static void log_native_frame_stats(rdp_session* session, UINT32 width, UINT32 he
     }
 }
 
-static void emit_frame_data(rdp_session* session, BYTE* data, INT32 width, INT32 height, INT32 dirty_x, INT32 dirty_y, INT32 dirty_width, INT32 dirty_height, INT32 source_stride)
+static void notify_pending_frame(rdp_session* session, rdpGdi* gdi, INT32 dirty_x, INT32 dirty_y, INT32 dirty_width, INT32 dirty_height)
 {
-    if (!session || !session->callback || !data) return;
-    if (width <= 0 || height <= 0) return;
+    if (!session || !session->callback || !gdi || !gdi->primary_buffer) return;
+    if (gdi->width <= 0 || gdi->height <= 0) return;
 
     if (dirty_width <= 0 || dirty_height <= 0)
     {
         dirty_x = 0;
         dirty_y = 0;
-        dirty_width = width;
-        dirty_height = height;
+        dirty_width = gdi->width;
+        dirty_height = gdi->height;
     }
 
     if (dirty_x < 0)
@@ -110,34 +104,136 @@ static void emit_frame_data(rdp_session* session, BYTE* data, INT32 width, INT32
         dirty_width += dirty_x;
         dirty_x = 0;
     }
-
     if (dirty_y < 0)
     {
         dirty_height += dirty_y;
         dirty_y = 0;
     }
+    if (dirty_x >= gdi->width || dirty_y >= gdi->height || dirty_width <= 0 || dirty_height <= 0) return;
+    if (dirty_x + dirty_width > gdi->width) dirty_width = gdi->width - dirty_x;
+    if (dirty_y + dirty_height > gdi->height) dirty_height = gdi->height - dirty_y;
 
-    if (dirty_x >= width || dirty_y >= height || dirty_width <= 0 || dirty_height <= 0) return;
+    log_native_frame_stats(session, (UINT32)gdi->width, (UINT32)gdi->height, (size_t)dirty_width * (size_t)dirty_height * 4u);
 
-    if (dirty_x + dirty_width > width) dirty_width = width - dirty_x;
-    if (dirty_y + dirty_height > height) dirty_height = height - dirty_y;
-    if (source_stride <= 0) source_stride = dirty_width * 4;
+    EnterCriticalSection(&session->frame_lock);
+    if (session->pending_frame)
+    {
+        if (dirty_x < session->pending_dirty_x)
+        {
+            session->pending_dirty_w += session->pending_dirty_x - dirty_x;
+            session->pending_dirty_x = dirty_x;
+        }
+        if (dirty_y < session->pending_dirty_y)
+        {
+            session->pending_dirty_h += session->pending_dirty_y - dirty_y;
+            session->pending_dirty_y = dirty_y;
+        }
+        UINT32 right = (UINT32)session->pending_dirty_x + (UINT32)session->pending_dirty_w;
+        UINT32 bottom = (UINT32)session->pending_dirty_y + (UINT32)session->pending_dirty_h;
+        UINT32 new_right = (UINT32)dirty_x + (UINT32)dirty_width;
+        UINT32 new_bottom = (UINT32)dirty_y + (UINT32)dirty_height;
+        if (new_right > right) session->pending_dirty_w = (INT32)(new_right - (UINT32)session->pending_dirty_x);
+        if (new_bottom > bottom) session->pending_dirty_h = (INT32)(new_bottom - (UINT32)session->pending_dirty_y);
+    }
+    else
+    {
+        session->pending_dirty_x = dirty_x;
+        session->pending_dirty_y = dirty_y;
+        session->pending_dirty_w = dirty_width;
+        session->pending_dirty_h = dirty_height;
+        session->pending_frame = 1;
+    }
+    LeaveCriticalSection(&session->frame_lock);
 
-    log_native_frame_stats(session, (UINT32)width, (UINT32)height, (size_t)dirty_width * (size_t)dirty_height * 4u);
-    session->callback(session, data, width, height, dirty_x, dirty_y, dirty_width, dirty_height, source_stride);
+    INT32 source_stride = gdi->width * 4;
+    BYTE* data = (BYTE*)gdi->primary_buffer + (size_t)dirty_y * (size_t)source_stride + (size_t)dirty_x * 4u;
+    session->callback(session, data, gdi->width, gdi->height, dirty_x, dirty_y, dirty_width, dirty_height, source_stride);
 }
 
-static void emit_frame(rdp_session* session, rdpGdi* gdi, INT32 dirty_x, INT32 dirty_y, INT32 dirty_width, INT32 dirty_height)
+bool rdp_session_present(rdp_session* session, uint8_t* dest, int dest_stride, int dest_width, int dest_height,
+    int* out_dx, int* out_dy, int* out_dw, int* out_dh, int* out_width, int* out_height)
 {
-    if (!gdi || !gdi->primary_buffer) return;
-    INT32 source_stride = gdi->width * 4;
-    BYTE* data = (BYTE*)gdi->primary_buffer;
-    if (dirty_x > 0 || dirty_y > 0)
+    if (!out_dx || !out_dy || !out_dw || !out_dh || !out_width || !out_height) return false;
+    *out_dx = *out_dy = *out_dw = *out_dh = 0;
+    *out_width = *out_height = 0;
+
+    if (!session || !session->instance || !session->instance->context) return false;
+    rdpGdi* gdi = session->instance->context->gdi;
+    if (!gdi || !gdi->primary_buffer)
     {
-        data += dirty_y * source_stride + dirty_x * 4;
+        *out_width = 0;
+        *out_height = 0;
+        return false;
     }
 
-    emit_frame_data(session, data, gdi->width, gdi->height, dirty_x, dirty_y, dirty_width, dirty_height, source_stride);
+    EnterCriticalSection(&session->frame_lock);
+
+    if (!session->pending_frame)
+    {
+        *out_width = gdi->width;
+        *out_height = gdi->height;
+        LeaveCriticalSection(&session->frame_lock);
+        return false;
+    }
+
+    if (gdi->width != dest_width || gdi->height != dest_height)
+    {
+        *out_width = gdi->width;
+        *out_height = gdi->height;
+        LeaveCriticalSection(&session->frame_lock);
+        return false;
+    }
+
+    session->pending_frame = 0;
+    INT32 dx = session->pending_dirty_x;
+    INT32 dy = session->pending_dirty_y;
+    INT32 dw = session->pending_dirty_w;
+    INT32 dh = session->pending_dirty_h;
+
+    if (dx < 0) { dw += dx; dx = 0; }
+    if (dy < 0) { dh += dy; dy = 0; }
+    if (dx >= gdi->width || dy >= gdi->height || dw <= 0 || dh <= 0)
+    {
+        *out_width = gdi->width;
+        *out_height = gdi->height;
+        LeaveCriticalSection(&session->frame_lock);
+        return false;
+    }
+    if (dx + dw > gdi->width) dw = gdi->width - dx;
+    if (dy + dh > gdi->height) dh = gdi->height - dy;
+
+    INT32 src_stride = gdi->width * 4;
+    BYTE* src = (BYTE*)gdi->primary_buffer + (size_t)dy * (size_t)src_stride + (size_t)dx * 4u;
+    BYTE* dst = dest + (size_t)dy * (size_t)dest_stride + (size_t)dx * 4u;
+    INT32 row_bytes = dw * 4;
+    for (INT32 row = 0; row < dh; row++)
+    {
+        memcpy(dst + (size_t)row * (size_t)dest_stride, src + (size_t)row * (size_t)src_stride, (size_t)row_bytes);
+    }
+
+    *out_dx = (int)dx;
+    *out_dy = (int)dy;
+    *out_dw = (int)dw;
+    *out_dh = (int)dh;
+    *out_width = gdi->width;
+    *out_height = gdi->height;
+    LeaveCriticalSection(&session->frame_lock);
+    return true;
+}
+
+// Resets the pending present slot to "full screen dirty" under frame_lock. Used after the GDI
+// primary buffer is rebuilt (resize/graphics reset/disconnect) so the next present repaints the
+// whole desktop instead of a stale dirty rect.
+static void reset_pending_dirty_fullscreen(rdp_session* session, rdpGdi* gdi)
+{
+    if (!session || !gdi) return;
+    EnterCriticalSection(&session->frame_lock);
+    session->pending_dirty_x = 0;
+    session->pending_dirty_y = 0;
+    session->pending_dirty_w = gdi->width;
+    session->pending_dirty_h = gdi->height;
+    session->pending_frame = 1;
+    LeaveCriticalSection(&session->frame_lock);
 }
 
 static BOOL resize_local_framebuffer(rdpContext* context, UINT32 width, UINT32 height)
@@ -145,11 +241,18 @@ static BOOL resize_local_framebuffer(rdpContext* context, UINT32 width, UINT32 h
     if (!context || !context->gdi) return TRUE;
     rdp_session* session = session_from_context(context);
 
-    if (context->gdi->width == width && context->gdi->height == height) return TRUE;
+    if (context->gdi->width == (INT32)width && context->gdi->height == (INT32)height) return TRUE;
 
     printf("[DEBUG] Local framebuffer resize: %ux%u\n", width, height);
+
+    // Hold frame_lock across gdi_resize so the UI/present thread cannot be mid-copy when the
+    // primary buffer is freed/reallocated. The RDP decode loop's surface blits run outside this
+    // lock (tearing is benign); only the buffer lifetime is protected here.
+    EnterCriticalSection(&session->frame_lock);
+
     if (!gdi_resize(context->gdi, width, height))
     {
+        LeaveCriticalSection(&session->frame_lock);
         fprintf(stderr, "Failed to resize local GDI framebuffer to %ux%u\n", width, height);
         return FALSE;
     }
@@ -158,9 +261,16 @@ static BOOL resize_local_framebuffer(rdpContext* context, UINT32 width, UINT32 h
     context->update->EndPaint = on_end_paint;
     context->update->DesktopResize = on_desktop_resize;
 
-    if (session && session->callback && context->gdi->primary_buffer)
+    reset_pending_dirty_fullscreen(session, context->gdi);
+    BYTE* primary = context->gdi->primary_buffer;
+    INT32 gdi_w = context->gdi->width;
+    INT32 gdi_h = context->gdi->height;
+    LeaveCriticalSection(&session->frame_lock);
+
+    if (session && session->callback && primary)
     {
-        emit_frame(session, context->gdi, 0, 0, context->gdi->width, context->gdi->height);
+        INT32 stride = gdi_w * 4;
+        session->callback(session, (uint8_t*)primary, gdi_w, gdi_h, 0, 0, gdi_w, gdi_h, stride);
     }
 
     return TRUE;
@@ -171,29 +281,13 @@ static void init_graphics_pipeline(rdpContext* context)
     rdp_session* session = session_from_context(context);
     if (!context || !context->gdi || !session || !session->gfx || !is_graphics_pipeline_mode(session->render_mode)) return;
 
-    BOOL initialized = is_surface_renderer_mode(session->render_mode)
-        ? gdi_graphics_pipeline_init_ex(context->gdi, session->gfx, NULL, NULL, on_gfx_update_surface_area)
-        : gdi_graphics_pipeline_init(context->gdi, session->gfx);
-
-    if (!initialized)
+    if (!gdi_graphics_pipeline_init(context->gdi, session->gfx))
     {
         fprintf(stderr, "Failed to initialize RDPGFX GDI pipeline\n");
         return;
     }
 
-    if (is_surface_renderer_mode(session->render_mode))
-    {
-        session->gfx_on_open = session->gfx->OnOpen;
-        session->gfx->OnOpen = on_gfx_open;
-        session->gfx_caps_confirm = session->gfx->CapsConfirm;
-        session->gfx->CapsConfirm = on_gfx_caps_confirm;
-        session->gfx_surface_command = session->gfx->SurfaceCommand;
-        session->gfx->SurfaceCommand = on_gfx_surface_command;
-        session->gfx_end_frame = session->gfx->EndFrame;
-        session->gfx->EndFrame = on_gfx_end_frame;
-    }
-
-    printf("[DEBUG] RDPGFX GDI pipeline initialized surfaceRenderer=%s\n", is_surface_renderer_mode(session->render_mode) ? "true" : "false");
+    printf("[DEBUG] RDPGFX GDI pipeline initialized\n");
 }
 
 static UINT32 clamp_uint32(UINT32 value, UINT32 min, UINT32 max)
@@ -259,18 +353,7 @@ static bool equals_ignore_case(const char* left, const char* right)
 static rendering_mode get_configured_rendering_mode(void)
 {
     const char* value = getenv("RDPILOT_RENDERING_MODE");
-    if (!value || value[0] == '\0') return RENDERING_MODE_CLASSIC_GDI;
-
-    if (equals_ignore_case(value, "rdpgfx-surface") ||
-        equals_ignore_case(value, "rdpgfx_surface") ||
-        equals_ignore_case(value, "gfx-surface") ||
-        equals_ignore_case(value, "gfx_surface") ||
-        equals_ignore_case(value, "surface-renderer") ||
-        equals_ignore_case(value, "surface_renderer") ||
-        equals_ignore_case(value, "surface"))
-    {
-        return RENDERING_MODE_RDPGFX_SURFACE;
-    }
+    if (!value || value[0] == '\0') return RENDERING_MODE_GFX_GDI;
 
     if (equals_ignore_case(value, "gfx-gdi") ||
         equals_ignore_case(value, "rdpgfx") ||
@@ -286,35 +369,28 @@ static rendering_mode get_configured_rendering_mode(void)
         !equals_ignore_case(value, "0") &&
         !equals_ignore_case(value, "false"))
     {
-        fprintf(stderr, "[RENDER] Unknown RDPILOT_RENDERING_MODE='%s'; using classic-gdi\n", value);
+        fprintf(stderr, "[RENDER] Unknown RDPILOT_RENDERING_MODE='%s'; using gfx-gdi\n", value);
     }
 
-    return RENDERING_MODE_CLASSIC_GDI;
+    return RENDERING_MODE_GFX_GDI;
 }
 
 static const char* rendering_mode_name(rendering_mode mode)
 {
-    if (mode == RENDERING_MODE_RDPGFX_SURFACE) return "rdpgfx-surface";
     if (mode == RENDERING_MODE_GFX_GDI) return "gfx-gdi";
     return "classic-gdi";
 }
 
 static bool is_graphics_pipeline_mode(rendering_mode mode)
 {
-    return mode == RENDERING_MODE_GFX_GDI || mode == RENDERING_MODE_RDPGFX_SURFACE;
+    return mode == RENDERING_MODE_GFX_GDI;
 }
 
-static bool is_surface_renderer_mode(rendering_mode mode)
-{
-    return mode == RENDERING_MODE_RDPGFX_SURFACE;
-}
-
-static const char* get_gfx_codec_policy(rendering_mode mode)
+static const char* get_gfx_codec_policy(void)
 {
     const char* value = getenv("RDPILOT_GFX_CODEC_POLICY");
     if (value && value[0] != '\0') return value;
-
-    return is_surface_renderer_mode(mode) ? "avc" : "sharp";
+    return "server";
 }
 
 static bool env_bool_value(const char* value, bool default_value)
@@ -357,7 +433,7 @@ static void configure_graphics_pipeline_settings(rdpSettings* settings, renderin
 {
     if (!settings || !is_graphics_pipeline_mode(mode)) return;
 
-    const char* policy = get_gfx_codec_policy(mode);
+    const char* policy = get_gfx_codec_policy();
     if (equals_ignore_case(policy, "server") ||
         equals_ignore_case(policy, "default") ||
         equals_ignore_case(policy, "auto"))
@@ -433,6 +509,7 @@ static void log_keyboard_settings(const char* phase, rdpSettings* settings)
 
 static UINT32 get_gdi_pixel_format(rendering_mode mode)
 {
+    (void)mode;
     return is_graphics_pipeline_mode(mode) ? PIXEL_FORMAT_BGRX32 : PIXEL_FORMAT_BGRA32;
 }
 
@@ -470,23 +547,44 @@ static BOOL on_end_paint(rdpContext* context)
     if (!session || !session->callback) return TRUE;
 
     rdpGdi* gdi = context->gdi;
-    if (gdi && gdi->primary_buffer) {
-        HGDI_WND hwnd = gdi->primary && gdi->primary->hdc ? gdi->primary->hdc->hwnd : NULL;
-        HGDI_RGN invalid = hwnd ? hwnd->invalid : NULL;
-        if (invalid && !invalid->null)
+    if (!gdi || !gdi->primary_buffer) return TRUE;
+
+    HGDI_WND hwnd = gdi->primary && gdi->primary->hdc ? gdi->primary->hdc->hwnd : NULL;
+    if (!hwnd) return TRUE;
+
+    HGDI_RGN invalid = hwnd->invalid;
+    if (invalid && !invalid->null && invalid->w > 0 && invalid->h > 0)
+    {
+        notify_pending_frame(session, gdi, invalid->x, invalid->y, invalid->w, invalid->h);
+        return TRUE;
+    }
+
+    const int ninvalid = hwnd->ninvalid;
+    const HGDI_RGN cinvalid = hwnd->cinvalid;
+    if (ninvalid <= 0 || !cinvalid) return TRUE;
+
+    INT32 min_x = 0, min_y = 0, max_x = 0, max_y = 0;
+    for (int i = 0; i < ninvalid; i++)
+    {
+        INT32 x = cinvalid[i].x;
+        INT32 y = cinvalid[i].y;
+        INT32 right = x + cinvalid[i].w;
+        INT32 bottom = y + cinvalid[i].h;
+        if (i == 0)
         {
-            emit_frame(session, gdi, invalid->x, invalid->y, invalid->w, invalid->h);
-        }
-        else if (is_surface_renderer_mode(session->render_mode))
-        {
-            return TRUE;
+            min_x = x; min_y = y; max_x = right; max_y = bottom;
         }
         else
         {
-            emit_frame(session, gdi, 0, 0, gdi->width, gdi->height);
+            if (x < min_x) min_x = x;
+            if (y < min_y) min_y = y;
+            if (right > max_x) max_x = right;
+            if (bottom > max_y) max_y = bottom;
         }
     }
 
+    if (max_x <= min_x || max_y <= min_y) return TRUE;
+    notify_pending_frame(session, gdi, min_x, min_y, max_x - min_x, max_y - min_y);
     return TRUE;
 }
 
@@ -513,6 +611,17 @@ static UINT on_display_control_caps(DispClientContext* context, UINT32 maxNumMon
     if (session) session->disp_ready = true;
     printf("[DEBUG] Display Control caps: maxMonitors=%u areaFactor=%ux%u\n",
            maxNumMonitors, maxMonitorAreaFactorA, maxMonitorAreaFactorB);
+    return CHANNEL_RC_OK;
+}
+
+static UINT on_gfx_caps_confirm_log(RdpgfxClientContext* context, const RDPGFX_CAPS_CONFIRM_PDU* caps)
+{
+    if (caps && caps->capsSet)
+    {
+        printf("[RDPGFX] capsConfirm version=0x%08X flags=0x%08X\n",
+               caps->capsSet->version,
+               caps->capsSet->flags);
+    }
     return CHANNEL_RC_OK;
 }
 
@@ -556,6 +665,14 @@ static void on_channel_connected(void* context, const ChannelConnectedEventArgs*
         if (session) session->gfx = (RdpgfxClientContext*)e->pInterface;
         if (session && session->gfx) session->gfx->custom = session;
         init_graphics_pipeline((rdpContext*)context);
+        if (session && session->gfx)
+        {
+            // Observe-only CapsConfirm hook (no chained handler; the default FreeRDP behavior is
+            // a no-op and we never overrode it with the surface-renderer path). Restores
+            // visibility into the negotiated RDPGFX capset so we can confirm which codec family
+            // the server picked (e.g. ClearCodec vs AVC).
+            session->gfx->CapsConfirm = on_gfx_caps_confirm_log;
+        }
     }
 }
 
@@ -578,11 +695,6 @@ static void on_channel_disconnected(void* context, const ChannelDisconnectedEven
         if (session)
         {
             session->gfx = NULL;
-            session->gfx_on_open = NULL;
-            session->gfx_caps_confirm = NULL;
-            session->gfx_surface_command = NULL;
-            session->gfx_end_frame = NULL;
-            session->gfx_dirty_pending = false;
         }
     }
     else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
@@ -602,6 +714,18 @@ static void on_graphics_reset(void* context, const GraphicsResetEventArgs* e)
 
     if (session && is_graphics_pipeline_mode(session->render_mode))
     {
+        if (rdp_context->gdi)
+        {
+            reset_pending_dirty_fullscreen(session, rdp_context->gdi);
+            BYTE* primary = rdp_context->gdi->primary_buffer;
+            INT32 gdi_w = rdp_context->gdi->width;
+            INT32 gdi_h = rdp_context->gdi->height;
+            if (session->callback && primary)
+            {
+                INT32 stride = gdi_w * 4;
+                session->callback(session, (uint8_t*)primary, gdi_w, gdi_h, 0, 0, gdi_w, gdi_h, stride);
+            }
+        }
         return;
     }
 
@@ -699,70 +823,11 @@ static BOOL on_surface_bits(rdpContext* context,
     return TRUE;
 }
 
-static void log_gfx_decode_stats_if_due(rdp_session* session, UINT16 codec_id)
-{
-    if (!session) return;
-
-    switch (codec_id)
-    {
-        case RDPGFX_CODECID_CLEARCODEC:
-            session->perf_gfx_codec_clear++;
-            break;
-        case RDPGFX_CODECID_CAPROGRESSIVE:
-        case RDPGFX_CODECID_CAPROGRESSIVE_V2:
-            session->perf_gfx_codec_progressive++;
-            break;
-        case RDPGFX_CODECID_PLANAR:
-            session->perf_gfx_codec_planar++;
-            break;
-        case RDPGFX_CODECID_AVC420:
-        case RDPGFX_CODECID_AVC444:
-        case RDPGFX_CODECID_AVC444v2:
-            session->perf_gfx_codec_avc++;
-            break;
-        default:
-            session->perf_gfx_codec_other++;
-            break;
-    }
-
-    ULONGLONG now = GetTickCount64();
-    if (session->perf_gfx_last_log_tick == 0) session->perf_gfx_last_log_tick = now;
-    ULONGLONG elapsed = now - session->perf_gfx_last_log_tick;
-    if (elapsed < 1000) return;
-
-    double seconds = elapsed / 1000.0;
-    double commands_per_second = session->perf_gfx_surface_command_count / seconds;
-    double avg_decode_ms = session->perf_gfx_surface_command_count > 0
-        ? (double)session->perf_gfx_decode_total_ms / (double)session->perf_gfx_surface_command_count
-        : 0.0;
-    printf("[PERF_GFX] commands=%.1f/s decodeAvg=%.2fms decodeMax=%ums codecs clear=%u progressive=%u planar=%u avc=%u other=%u last=%s\n",
-           commands_per_second,
-           avg_decode_ms,
-           session->perf_gfx_decode_max_ms,
-           session->perf_gfx_codec_clear,
-           session->perf_gfx_codec_progressive,
-           session->perf_gfx_codec_planar,
-           session->perf_gfx_codec_avc,
-           session->perf_gfx_codec_other,
-           rdpgfx_get_codec_id_string(codec_id));
-
-    session->perf_gfx_last_log_tick = now;
-    session->perf_gfx_surface_command_count = 0;
-    session->perf_gfx_codec_clear = 0;
-    session->perf_gfx_codec_progressive = 0;
-    session->perf_gfx_codec_planar = 0;
-    session->perf_gfx_codec_avc = 0;
-    session->perf_gfx_codec_other = 0;
-    session->perf_gfx_decode_total_ms = 0;
-    session->perf_gfx_decode_max_ms = 0;
-}
-
 static void log_loop_stats_if_due(rdp_session* session,
                                   UINT32 total_ms,
                                   UINT32 input_ms,
                                   UINT32 clipboard_ms,
                                   UINT32 check_fds_ms,
-                                  UINT32 events_ms,
                                   UINT32 resize_ms)
 {
     if (!session) return;
@@ -776,20 +841,18 @@ static void log_loop_stats_if_due(rdp_session* session,
     if (input_ms > session->perf_loop_max_input_ms) session->perf_loop_max_input_ms = input_ms;
     if (clipboard_ms > session->perf_loop_max_clipboard_ms) session->perf_loop_max_clipboard_ms = clipboard_ms;
     if (check_fds_ms > session->perf_loop_max_check_fds_ms) session->perf_loop_max_check_fds_ms = check_fds_ms;
-    if (events_ms > session->perf_loop_max_events_ms) session->perf_loop_max_events_ms = events_ms;
     if (resize_ms > session->perf_loop_max_resize_ms) session->perf_loop_max_resize_ms = resize_ms;
 
     ULONGLONG elapsed = now - session->perf_loop_last_log_tick;
     if (elapsed < 1000) return;
 
-    printf("[PERF_LOOP] loops=%u slow=%u maxTotal=%ums inputMax=%ums clipboardMax=%ums checkFdsMax=%ums eventsMax=%ums resizeMax=%ums\n",
+    printf("[PERF_LOOP] loops=%u slow=%u maxTotal=%ums inputMax=%ums clipboardMax=%ums checkFdsMax=%ums resizeMax=%ums\n",
            session->perf_loop_count,
            session->perf_loop_slow_count,
            session->perf_loop_max_total_ms,
            session->perf_loop_max_input_ms,
            session->perf_loop_max_clipboard_ms,
            session->perf_loop_max_check_fds_ms,
-           session->perf_loop_max_events_ms,
            session->perf_loop_max_resize_ms);
 
     session->perf_loop_last_log_tick = now;
@@ -799,185 +862,7 @@ static void log_loop_stats_if_due(rdp_session* session,
     session->perf_loop_max_input_ms = 0;
     session->perf_loop_max_clipboard_ms = 0;
     session->perf_loop_max_check_fds_ms = 0;
-    session->perf_loop_max_events_ms = 0;
     session->perf_loop_max_resize_ms = 0;
-}
-
-static UINT on_gfx_open(RdpgfxClientContext* context, BOOL* do_caps_advertise, BOOL* do_frame_acks)
-{
-    if (!context || !context->custom) return CHANNEL_RC_OK;
-
-    rdpGdi* gdi = (rdpGdi*)context->custom;
-    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
-    UINT rc = CHANNEL_RC_OK;
-    if (session && session->gfx_on_open)
-    {
-        rc = session->gfx_on_open(context, do_caps_advertise, do_frame_acks);
-        if (rc != CHANNEL_RC_OK) return rc;
-    }
-
-    if (session && do_frame_acks)
-    {
-        *do_frame_acks = get_gfx_frame_ack_enabled(session->render_mode) ? TRUE : FALSE;
-    }
-
-    return CHANNEL_RC_OK;
-}
-
-static const char* gfx_caps_version_name(UINT32 version)
-{
-    switch (version)
-    {
-        case RDPGFX_CAPVERSION_8:
-            return "RDPGFX_CAPVERSION_8";
-        case RDPGFX_CAPVERSION_81:
-            return "RDPGFX_CAPVERSION_81";
-        case RDPGFX_CAPVERSION_10:
-            return "RDPGFX_CAPVERSION_10";
-        case RDPGFX_CAPVERSION_101:
-            return "RDPGFX_CAPVERSION_101";
-        case RDPGFX_CAPVERSION_102:
-            return "RDPGFX_CAPVERSION_102";
-        case RDPGFX_CAPVERSION_103:
-            return "RDPGFX_CAPVERSION_103";
-        case RDPGFX_CAPVERSION_104:
-            return "RDPGFX_CAPVERSION_104";
-        case RDPGFX_CAPVERSION_105:
-            return "RDPGFX_CAPVERSION_105";
-        case RDPGFX_CAPVERSION_106:
-            return "RDPGFX_CAPVERSION_106";
-        case RDPGFX_CAPVERSION_106_ERR:
-            return "RDPGFX_CAPVERSION_106_ERR";
-        case RDPGFX_CAPVERSION_107:
-            return "RDPGFX_CAPVERSION_107";
-#if defined(RDPGFX_CAPVERSION_FRDP_1)
-        case RDPGFX_CAPVERSION_FRDP_1:
-            return "RDPGFX_CAPVERSION_FRDP_1";
-#endif
-        default:
-            return "unknown";
-    }
-}
-
-static UINT on_gfx_caps_confirm(RdpgfxClientContext* context, const RDPGFX_CAPS_CONFIRM_PDU* capsConfirm)
-{
-    if (!context || !context->custom) return CHANNEL_RC_OK;
-
-    rdpGdi* gdi = (rdpGdi*)context->custom;
-    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
-    if (capsConfirm && capsConfirm->capsSet)
-    {
-        printf("[RDPGFX] capsConfirm version=%s 0x%08X flags=0x%08X\n",
-               gfx_caps_version_name(capsConfirm->capsSet->version),
-               capsConfirm->capsSet->version,
-               capsConfirm->capsSet->flags);
-    }
-
-    if (session && session->gfx_caps_confirm)
-    {
-        return session->gfx_caps_confirm(context, capsConfirm);
-    }
-
-    return CHANNEL_RC_OK;
-}
-
-static UINT on_gfx_surface_command(RdpgfxClientContext* context, const RDPGFX_SURFACE_COMMAND* cmd)
-{
-    if (!context || !context->custom || !cmd) return ERROR_INVALID_PARAMETER;
-
-    rdpGdi* gdi = (rdpGdi*)context->custom;
-    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
-    if (!session || !session->gfx_surface_command) return CHANNEL_RC_OK;
-
-    ULONGLONG start = GetTickCount64();
-    UINT rc = session->gfx_surface_command(context, cmd);
-    UINT32 elapsed = (UINT32)(GetTickCount64() - start);
-
-    session->perf_gfx_surface_command_count++;
-    session->perf_gfx_decode_total_ms += elapsed;
-    if (elapsed > session->perf_gfx_decode_max_ms) session->perf_gfx_decode_max_ms = elapsed;
-    log_gfx_decode_stats_if_due(session, (UINT16)cmd->codecId);
-    return rc;
-}
-
-static UINT on_gfx_update_surface_area(RdpgfxClientContext* context, UINT16 surfaceId, UINT32 nrRects, const RECTANGLE_16* rects)
-{
-    if (!context || !context->custom || !context->GetSurfaceData) return ERROR_INVALID_PARAMETER;
-    if (nrRects == 0 || !rects) return CHANNEL_RC_OK;
-
-    rdpGdi* gdi = (rdpGdi*)context->custom;
-    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
-    gdiGfxSurface* surface = (gdiGfxSurface*)context->GetSurfaceData(context, surfaceId);
-    if (!session || !surface) return CHANNEL_RC_OK;
-
-    surface->handleInUpdateSurfaceArea = FALSE;
-    if (!surface->outputMapped || surface->windowMapped || !surface->data) return CHANNEL_RC_OK;
-    if (surface->outputTargetWidth != surface->mappedWidth || surface->outputTargetHeight != surface->mappedHeight) return CHANNEL_RC_OK;
-    if (surface->format != PIXEL_FORMAT_BGRA32 && surface->format != PIXEL_FORMAT_BGRX32) return CHANNEL_RC_OK;
-
-    for (UINT32 i = 0; i < nrRects; i++)
-    {
-        UINT32 left = rects[i].left;
-        UINT32 top = rects[i].top;
-        UINT32 right = rects[i].right;
-        UINT32 bottom = rects[i].bottom;
-        if (right <= left || bottom <= top) continue;
-
-        if (right > surface->mappedWidth) right = surface->mappedWidth;
-        if (bottom > surface->mappedHeight) bottom = surface->mappedHeight;
-        if (right <= left || bottom <= top) continue;
-
-        if (!session->gfx_dirty_pending || session->gfx_dirty_surface_id != surfaceId)
-        {
-            session->gfx_dirty_pending = true;
-            session->gfx_dirty_surface_id = surfaceId;
-            session->gfx_dirty_left = left;
-            session->gfx_dirty_top = top;
-            session->gfx_dirty_right = right;
-            session->gfx_dirty_bottom = bottom;
-        }
-        else
-        {
-            if (left < session->gfx_dirty_left) session->gfx_dirty_left = left;
-            if (top < session->gfx_dirty_top) session->gfx_dirty_top = top;
-            if (right > session->gfx_dirty_right) session->gfx_dirty_right = right;
-            if (bottom > session->gfx_dirty_bottom) session->gfx_dirty_bottom = bottom;
-        }
-    }
-
-    surface->handleInUpdateSurfaceArea = TRUE;
-    return CHANNEL_RC_OK;
-}
-
-static UINT on_gfx_end_frame(RdpgfxClientContext* context, const RDPGFX_END_FRAME_PDU* endFrame)
-{
-    if (!context || !context->custom) return CHANNEL_RC_OK;
-
-    rdpGdi* gdi = (rdpGdi*)context->custom;
-    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
-    UINT rc = session && session->gfx_end_frame ? session->gfx_end_frame(context, endFrame) : CHANNEL_RC_OK;
-    if (!session || !session->gfx_dirty_pending || !context->GetSurfaceData) return rc;
-
-    gdiGfxSurface* surface = (gdiGfxSurface*)context->GetSurfaceData(context, session->gfx_dirty_surface_id);
-    if (surface && surface->data && surface->outputMapped && !surface->windowMapped)
-    {
-        UINT32 left = session->gfx_dirty_left;
-        UINT32 top = session->gfx_dirty_top;
-        UINT32 right = session->gfx_dirty_right;
-        UINT32 bottom = session->gfx_dirty_bottom;
-        if (right > left && bottom > top)
-        {
-            INT32 dirty_width = (INT32)(right - left);
-            INT32 dirty_height = (INT32)(bottom - top);
-            INT32 dest_x = (INT32)surface->outputOriginX + (INT32)left;
-            INT32 dest_y = (INT32)surface->outputOriginY + (INT32)top;
-            BYTE* data = surface->data + (size_t)top * surface->scanline + (size_t)left * 4u;
-            emit_frame_data(session, data, gdi->width, gdi->height, dest_x, dest_y, dirty_width, dirty_height, (INT32)surface->scanline);
-        }
-    }
-
-    session->gfx_dirty_pending = false;
-    return rc;
 }
 
 static DWORD on_verify_certificate_ex(freerdp* instance, const char* host, UINT16 port,
@@ -1046,12 +931,10 @@ static void cleanup_instance(rdp_session* session)
     session->disp = NULL;
     session->cliprdr = NULL;
     session->gfx = NULL;
-    session->gfx_on_open = NULL;
-    session->gfx_caps_confirm = NULL;
-    session->gfx_surface_command = NULL;
-    session->gfx_end_frame = NULL;
-    session->gfx_dirty_pending = false;
     session->disp_ready = false;
+    EnterCriticalSection(&session->frame_lock);
+    session->pending_frame = 0;
+    LeaveCriticalSection(&session->frame_lock);
 }
 
 static void shutdown_instance(rdp_session* session)
@@ -1129,7 +1012,7 @@ static bool setup_instance(rdp_session* session, const connection_params* params
     freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_WINDOWS);
     freerdp_settings_set_uint32(settings, FreeRDP_OsMinorType, OSMINORTYPE_WINDOWS_NT);
     freerdp_settings_set_bool(settings, FreeRDP_DeactivateClientDecoding, FALSE);
-    freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, is_graphics_pipeline_mode(session->render_mode) ? FALSE : TRUE);
+    freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE);
 
     freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE);
@@ -1190,7 +1073,7 @@ static bool setup_instance(rdp_session* session, const connection_params* params
            is_graphics_pipeline_mode(session->render_mode) ? "true" : "false");
     if (is_graphics_pipeline_mode(session->render_mode))
     {
-        printf("[RENDER] gfxCodecPolicy=%s\n", get_gfx_codec_policy(session->render_mode));
+        printf("[RENDER] gfxCodecPolicy=%s\n", get_gfx_codec_policy());
         printf("[RENDER] gfxFrameAck=%s gfxQoeAck=%s\n",
                get_gfx_frame_ack_enabled(session->render_mode) ? "on" : "off",
                get_gfx_qoe_ack_enabled(session->render_mode) ? "on" : "off");
@@ -1347,6 +1230,30 @@ static DWORD WINAPI rdp_thread_func(LPVOID lpParam) {
     while (session->running) {
         ULONGLONG loop_start = GetTickCount64();
 
+        // Canonical FreeRDP client loop: wait on all transport/channel event handles, then drain
+        // them in a single freerdp_check_event_handles call (which itself invokes
+        // freerdp_check_fds + freerdp_channels_check_fds + error-event check). This matches
+        // wfreerdp/xfreerdp and avoids the previous busy-poll + redundant per-handle
+        // WaitForSingleObject(0) + Sleep(2) which spammed mouse moves at ~500 Hz during drag and
+        // made the server pace RDPGFX frames down to 1-12 fps.
+        HANDLE eventHandles[MAXIMUM_WAIT_OBJECTS];
+        DWORD eventCount = freerdp_get_event_handles(session->instance->context, eventHandles, MAXIMUM_WAIT_OBJECTS);
+        if (eventCount == 0)
+        {
+            fprintf(stderr, "freerdp_get_event_handles failed\n");
+            break;
+        }
+
+        DWORD waitStatus = WaitForMultipleObjects(eventCount, eventHandles, FALSE, INPUT_LOOP_TIMEOUT_MS);
+        if (waitStatus == WAIT_FAILED)
+        {
+            fprintf(stderr, "RDP loop WaitForMultipleObjects failed: 0x%08lX\n", GetLastError());
+            break;
+        }
+
+        // Wake: data ready (waitStatus in [0, eventCount)) or timeout expired (WAIT_TIMEOUT).
+        // Either way, drain input first so the server sees the latest local mouse/key state,
+        // then process channel data, then handle resize.
         ULONGLONG phase_start = GetTickCount64();
         process_pending_input(session);
         UINT32 input_ms = (UINT32)(GetTickCount64() - phase_start);
@@ -1356,39 +1263,25 @@ static DWORD WINAPI rdp_thread_func(LPVOID lpParam) {
         UINT32 clipboard_ms = (UINT32)(GetTickCount64() - phase_start);
 
         phase_start = GetTickCount64();
-        if (!freerdp_check_fds(session->instance)) {
-            UINT32 check_fds_ms = (UINT32)(GetTickCount64() - phase_start);
+        BOOL fdsOk = freerdp_check_event_handles(session->instance->context);
+        UINT32 check_fds_ms = (UINT32)(GetTickCount64() - phase_start);
+
+        if (!fdsOk)
+        {
+            // If check_event_handles fails it might be transient or a real disconnect. When no
+            // FreeRDP error was recorded, retry the loop instead of tearing down the session.
             log_loop_stats_if_due(session,
                                   (UINT32)(GetTickCount64() - loop_start),
                                   input_ms,
                                   clipboard_ms,
                                   check_fds_ms,
-                                  0,
                                   0);
-            // If check_fds fails, it might be a temporary state or a disconnect
-            if (freerdp_get_last_error(session->instance->context) == 0) {
-                Sleep(10);
+            if (freerdp_get_last_error(session->instance->context) == 0)
+            {
                 continue;
             }
             break;
         }
-        UINT32 check_fds_ms = (UINT32)(GetTickCount64() - phase_start);
-
-        // Handle channel events
-        phase_start = GetTickCount64();
-        HANDLE eventHandles[64];
-        DWORD eventCount = freerdp_get_event_handles(session->instance->context, eventHandles, 64);
-        if (eventCount > 0)
-        {
-            for (DWORD i = 0; i < eventCount; i++)
-            {
-                if (WaitForSingleObject(eventHandles[i], 0) == WAIT_OBJECT_0)
-                {
-                    freerdp_check_event_handles(session->instance->context);
-                }
-            }
-        }
-        UINT32 events_ms = (UINT32)(GetTickCount64() - phase_start);
 
         if (freerdp_shall_disconnect_context(session->instance->context))
             break;
@@ -1403,10 +1296,7 @@ static DWORD WINAPI rdp_thread_func(LPVOID lpParam) {
                               input_ms,
                               clipboard_ms,
                               check_fds_ms,
-                              events_ms,
                               resize_ms);
-
-        Sleep(2);
     }
 
 
@@ -1434,6 +1324,7 @@ rdp_session* rdp_session_connect(const char* host, const char* connect_host, con
     InitializeCriticalSection(&session->resize_lock);
     InitializeCriticalSection(&session->input_lock);
     InitializeCriticalSection(&session->clipboard_lock);
+    InitializeCriticalSection(&session->frame_lock);
 
     UINT32 initial_width = (UINT32)width;
     UINT32 initial_height = (UINT32)height;
@@ -1509,6 +1400,7 @@ void rdp_session_free(rdp_session* session) {
     DeleteCriticalSection(&session->resize_lock);
     DeleteCriticalSection(&session->input_lock);
     DeleteCriticalSection(&session->clipboard_lock);
+    DeleteCriticalSection(&session->frame_lock);
     free_local_clipboard_text(session);
     free(session);
 }

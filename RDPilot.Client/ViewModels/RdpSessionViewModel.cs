@@ -55,7 +55,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
         _statusCallback = OnStatusChanged;
         _certificateDecisionCallback = OnCertificateDecisionRequested;
         _certificateTrustDecision = certificateTrustDecision;
-        _framePresenter = new ManagedFramePresenter(Title, width, height, screen => Screen = screen, () => RequestRedraw?.Invoke(this, EventArgs.Empty));
+        _framePresenter = new ManagedFramePresenter(Title, width, height, screen => Screen = screen, () => RequestRedraw?.Invoke(this, EventArgs.Empty), PresentPending);
 
         try
         {
@@ -119,7 +119,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
         _statusCallback = OnStatusChanged;
         _certificateDecisionCallback = OnCertificateDecisionRequested;
         _certificateTrustDecision = static _ => CertificateTrustDecision.Reject;
-        _framePresenter = new ManagedFramePresenter(Title, 1, 1, screen => Screen = screen, () => RequestRedraw?.Invoke(this, EventArgs.Empty), initializeBitmap: false);
+        _framePresenter = new ManagedFramePresenter(Title, 1, 1, screen => Screen = screen, () => RequestRedraw?.Invoke(this, EventArgs.Empty), PresentPending, initializeBitmap: false);
         LastError = error;
         Status = status;
     }
@@ -257,7 +257,18 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
     private void OnFrameReceived(IntPtr session, IntPtr data, int width, int height, int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight, int sourceStride)
     {
         if (!IsActiveCallbackSession(session)) return;
-        _framePresenter.EnqueueFrame(data, width, height, dirtyX, dirtyY, dirtyWidth, dirtyHeight, sourceStride);
+        _framePresenter.EnqueueFrame(width, height);
+    }
+
+    private bool PresentPending(IntPtr dest, int destStride, int destWidth, int destHeight, out int dirtyX, out int dirtyY, out int dirtyWidth, out int dirtyHeight, out int fbWidth, out int fbHeight)
+    {
+        if (!TryGetActiveHandle(out var handle))
+        {
+            dirtyX = dirtyY = dirtyWidth = dirtyHeight = 0;
+            fbWidth = fbHeight = 0;
+            return false;
+        }
+        return NativeWrapper.rdp_session_present(handle, dest, destStride, destWidth, destHeight, out dirtyX, out dirtyY, out dirtyWidth, out dirtyHeight, out fbWidth, out fbHeight);
     }
 
     private int OnCertificateDecisionRequested(

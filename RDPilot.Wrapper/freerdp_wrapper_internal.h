@@ -41,6 +41,8 @@
 #define DEFAULT_RDP_PORT 3389
 #define INPUT_QUEUE_CAPACITY 256
 #define PTR_FLAGS_MOVE 0x0800
+#define INPUT_LOOP_TIMEOUT_MS 10
+#define MIN_MOVE_SEND_INTERVAL_MS 8
 
 typedef enum {
     INPUT_EVENT_MOUSE,
@@ -57,8 +59,7 @@ typedef struct {
 
 typedef enum {
     RENDERING_MODE_CLASSIC_GDI,
-    RENDERING_MODE_GFX_GDI,
-    RENDERING_MODE_RDPGFX_SURFACE
+    RENDERING_MODE_GFX_GDI
 } rendering_mode;
 
 struct rdp_session {
@@ -70,10 +71,6 @@ struct rdp_session {
     DispClientContext* disp;
     CliprdrClientContext* cliprdr;
     RdpgfxClientContext* gfx;
-    pcRdpgfxOnOpen gfx_on_open;
-    pcRdpgfxCapsConfirm gfx_caps_confirm;
-    pcRdpgfxSurfaceCommand gfx_surface_command;
-    pcRdpgfxEndFrame gfx_end_frame;
     HANDLE thread;
     bool running;
     bool connect_succeeded;
@@ -93,15 +90,6 @@ struct rdp_session {
     UINT64 perf_frame_bytes;
     UINT64 perf_frame_gap_total_ms;
     UINT32 perf_frame_gap_max_ms;
-    ULONGLONG perf_gfx_last_log_tick;
-    UINT32 perf_gfx_surface_command_count;
-    UINT32 perf_gfx_codec_clear;
-    UINT32 perf_gfx_codec_progressive;
-    UINT32 perf_gfx_codec_planar;
-    UINT32 perf_gfx_codec_avc;
-    UINT32 perf_gfx_codec_other;
-    UINT64 perf_gfx_decode_total_ms;
-    UINT32 perf_gfx_decode_max_ms;
     ULONGLONG perf_loop_last_log_tick;
     UINT32 perf_loop_count;
     UINT32 perf_loop_slow_count;
@@ -109,7 +97,6 @@ struct rdp_session {
     UINT32 perf_loop_max_input_ms;
     UINT32 perf_loop_max_clipboard_ms;
     UINT32 perf_loop_max_check_fds_ms;
-    UINT32 perf_loop_max_events_ms;
     UINT32 perf_loop_max_resize_ms;
     CRITICAL_SECTION input_lock;
     input_event input_queue[INPUT_QUEUE_CAPACITY];
@@ -120,15 +107,17 @@ struct rdp_session {
     UINT32 input_keyboard_log_count;
     UINT32 input_dropped;
     UINT32 input_mouse_moves_coalesced;
+    ULONGLONG last_move_send_tick;
+    UINT32 input_move_throttled;
     CRITICAL_SECTION clipboard_lock;
     char* local_clipboard_text;
     bool clipboard_format_pending;
-    bool gfx_dirty_pending;
-    UINT16 gfx_dirty_surface_id;
-    UINT32 gfx_dirty_left;
-    UINT32 gfx_dirty_top;
-    UINT32 gfx_dirty_right;
-    UINT32 gfx_dirty_bottom;
+    CRITICAL_SECTION frame_lock;
+    volatile LONG pending_frame;
+    INT32 pending_dirty_x;
+    INT32 pending_dirty_y;
+    INT32 pending_dirty_w;
+    INT32 pending_dirty_h;
 };
 
 typedef struct {
