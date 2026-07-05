@@ -105,7 +105,7 @@ public static class NativeWrapper
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    public delegate void FrameCallback(IntPtr session, IntPtr data, int width, int height);
+    public delegate void FrameCallback(IntPtr session, IntPtr data, int width, int height, int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight, int sourceStride);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void ClipboardTextCallback(IntPtr session, IntPtr text);

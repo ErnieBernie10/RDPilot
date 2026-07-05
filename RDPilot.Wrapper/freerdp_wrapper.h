@@ -14,7 +14,7 @@
 
 typedef struct rdp_session rdp_session;
 
-typedef void (*FrameCallback)(rdp_session* session, uint8_t* data, int width, int height);
+typedef void (*FrameCallback)(rdp_session* session, uint8_t* data, int width, int height, int dirty_x, int dirty_y, int dirty_width, int dirty_height, int source_stride);
 typedef void (*ClipboardTextCallback)(rdp_session* session, const char* text);
 typedef void (*StatusCallback)(rdp_session* session, int status, uint32_t error_code, const char* error_name, const char* error_message);
 typedef int (*CertificateDecisionCallback)(rdp_session* session, const char* host, uint16_t port, const char* common_name, const char* subject, const char* issuer, const char* fingerprint, int is_changed, const char* previous_subject, const char* previous_issuer, const char* previous_fingerprint);

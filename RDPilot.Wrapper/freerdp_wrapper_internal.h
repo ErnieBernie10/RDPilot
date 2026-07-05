@@ -16,6 +16,7 @@
 #include <freerdp/gdi/gfx.h>
 #include <freerdp/settings.h>
 #include <freerdp/update.h>
+#include <freerdp/utils/gfx.h>
 #include <winpr/sysinfo.h>
 #include <winpr/input.h>
 #include <winpr/stream.h>
@@ -25,6 +26,7 @@
 #include <winpr/wtypes.h>
 #include <winpr/thread.h>
 #include <stdbool.h>
+#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +55,12 @@ typedef struct {
     uint16_t code;
 } input_event;
 
+typedef enum {
+    RENDERING_MODE_CLASSIC_GDI,
+    RENDERING_MODE_GFX_GDI,
+    RENDERING_MODE_RDPGFX_SURFACE
+} rendering_mode;
+
 struct rdp_session {
     FrameCallback callback;
     ClipboardTextCallback clipboard_text_callback;
@@ -62,9 +70,14 @@ struct rdp_session {
     DispClientContext* disp;
     CliprdrClientContext* cliprdr;
     RdpgfxClientContext* gfx;
+    pcRdpgfxOnOpen gfx_on_open;
+    pcRdpgfxCapsConfirm gfx_caps_confirm;
+    pcRdpgfxSurfaceCommand gfx_surface_command;
+    pcRdpgfxEndFrame gfx_end_frame;
     HANDLE thread;
     bool running;
     bool connect_succeeded;
+    rendering_mode render_mode;
     bool disp_ready;
     UINT32 last_sent_width;
     UINT32 last_sent_height;
@@ -80,6 +93,24 @@ struct rdp_session {
     UINT64 perf_frame_bytes;
     UINT64 perf_frame_gap_total_ms;
     UINT32 perf_frame_gap_max_ms;
+    ULONGLONG perf_gfx_last_log_tick;
+    UINT32 perf_gfx_surface_command_count;
+    UINT32 perf_gfx_codec_clear;
+    UINT32 perf_gfx_codec_progressive;
+    UINT32 perf_gfx_codec_planar;
+    UINT32 perf_gfx_codec_avc;
+    UINT32 perf_gfx_codec_other;
+    UINT64 perf_gfx_decode_total_ms;
+    UINT32 perf_gfx_decode_max_ms;
+    ULONGLONG perf_loop_last_log_tick;
+    UINT32 perf_loop_count;
+    UINT32 perf_loop_slow_count;
+    UINT32 perf_loop_max_total_ms;
+    UINT32 perf_loop_max_input_ms;
+    UINT32 perf_loop_max_clipboard_ms;
+    UINT32 perf_loop_max_check_fds_ms;
+    UINT32 perf_loop_max_events_ms;
+    UINT32 perf_loop_max_resize_ms;
     CRITICAL_SECTION input_lock;
     input_event input_queue[INPUT_QUEUE_CAPACITY];
     UINT32 input_queue_count;
@@ -92,6 +123,12 @@ struct rdp_session {
     CRITICAL_SECTION clipboard_lock;
     char* local_clipboard_text;
     bool clipboard_format_pending;
+    bool gfx_dirty_pending;
+    UINT16 gfx_dirty_surface_id;
+    UINT32 gfx_dirty_left;
+    UINT32 gfx_dirty_top;
+    UINT32 gfx_dirty_right;
+    UINT32 gfx_dirty_bottom;
 };
 
 typedef struct {

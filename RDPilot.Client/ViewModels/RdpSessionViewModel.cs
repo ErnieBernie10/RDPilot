@@ -254,10 +254,10 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
         });
     }
 
-    private void OnFrameReceived(IntPtr session, IntPtr data, int width, int height)
+    private void OnFrameReceived(IntPtr session, IntPtr data, int width, int height, int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight, int sourceStride)
     {
         if (!IsActiveCallbackSession(session)) return;
-        _framePresenter.EnqueueFrame(data, width, height);
+        _framePresenter.EnqueueFrame(data, width, height, dirtyX, dirtyY, dirtyWidth, dirtyHeight, sourceStride);
     }
 
     private int OnCertificateDecisionRequested(

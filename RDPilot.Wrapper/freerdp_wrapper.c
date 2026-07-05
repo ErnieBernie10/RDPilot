@@ -3,6 +3,13 @@
 static BOOL on_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cmd);
 static BOOL on_end_paint(rdpContext* context);
 static BOOL on_desktop_resize(rdpContext* context);
+static bool is_graphics_pipeline_mode(rendering_mode mode);
+static bool is_surface_renderer_mode(rendering_mode mode);
+static UINT on_gfx_open(RdpgfxClientContext* context, BOOL* do_caps_advertise, BOOL* do_frame_acks);
+static UINT on_gfx_caps_confirm(RdpgfxClientContext* context, const RDPGFX_CAPS_CONFIRM_PDU* capsConfirm);
+static UINT on_gfx_surface_command(RdpgfxClientContext* context, const RDPGFX_SURFACE_COMMAND* cmd);
+static UINT on_gfx_update_surface_area(RdpgfxClientContext* context, UINT16 surfaceId, UINT32 nrRects, const RECTANGLE_16* rects);
+static UINT on_gfx_end_frame(RdpgfxClientContext* context, const RDPGFX_END_FRAME_PDU* endFrame);
 
 rdp_session* session_from_context(rdpContext* context)
 {
@@ -74,7 +81,7 @@ static void log_native_frame_stats(rdp_session* session, UINT32 width, UINT32 he
             ? (double)session->perf_frame_gap_total_ms / (double)(session->perf_frame_count - 1)
             : 0.0;
 
-        printf("[PERF_NATIVE] frames=%.1f/s fullFrame=%.1f MiB/s size=%ux%u avgGap=%.1fms maxGap=%ums\n",
+        printf("[PERF_NATIVE] frames=%.1f/s dirtyFrame=%.1f MiB/s size=%ux%u avgGap=%.1fms maxGap=%ums\n",
                fps, mib_per_sec, width, height, avg_gap, session->perf_frame_gap_max_ms);
 
         session->perf_last_log_tick = now;
@@ -83,6 +90,54 @@ static void log_native_frame_stats(rdp_session* session, UINT32 width, UINT32 he
         session->perf_frame_gap_total_ms = 0;
         session->perf_frame_gap_max_ms = 0;
     }
+}
+
+static void emit_frame_data(rdp_session* session, BYTE* data, INT32 width, INT32 height, INT32 dirty_x, INT32 dirty_y, INT32 dirty_width, INT32 dirty_height, INT32 source_stride)
+{
+    if (!session || !session->callback || !data) return;
+    if (width <= 0 || height <= 0) return;
+
+    if (dirty_width <= 0 || dirty_height <= 0)
+    {
+        dirty_x = 0;
+        dirty_y = 0;
+        dirty_width = width;
+        dirty_height = height;
+    }
+
+    if (dirty_x < 0)
+    {
+        dirty_width += dirty_x;
+        dirty_x = 0;
+    }
+
+    if (dirty_y < 0)
+    {
+        dirty_height += dirty_y;
+        dirty_y = 0;
+    }
+
+    if (dirty_x >= width || dirty_y >= height || dirty_width <= 0 || dirty_height <= 0) return;
+
+    if (dirty_x + dirty_width > width) dirty_width = width - dirty_x;
+    if (dirty_y + dirty_height > height) dirty_height = height - dirty_y;
+    if (source_stride <= 0) source_stride = dirty_width * 4;
+
+    log_native_frame_stats(session, (UINT32)width, (UINT32)height, (size_t)dirty_width * (size_t)dirty_height * 4u);
+    session->callback(session, data, width, height, dirty_x, dirty_y, dirty_width, dirty_height, source_stride);
+}
+
+static void emit_frame(rdp_session* session, rdpGdi* gdi, INT32 dirty_x, INT32 dirty_y, INT32 dirty_width, INT32 dirty_height)
+{
+    if (!gdi || !gdi->primary_buffer) return;
+    INT32 source_stride = gdi->width * 4;
+    BYTE* data = (BYTE*)gdi->primary_buffer;
+    if (dirty_x > 0 || dirty_y > 0)
+    {
+        data += dirty_y * source_stride + dirty_x * 4;
+    }
+
+    emit_frame_data(session, data, gdi->width, gdi->height, dirty_x, dirty_y, dirty_width, dirty_height, source_stride);
 }
 
 static BOOL resize_local_framebuffer(rdpContext* context, UINT32 width, UINT32 height)
@@ -105,7 +160,7 @@ static BOOL resize_local_framebuffer(rdpContext* context, UINT32 width, UINT32 h
 
     if (session && session->callback && context->gdi->primary_buffer)
     {
-        session->callback(session, (uint8_t*)context->gdi->primary_buffer, context->gdi->width, context->gdi->height);
+        emit_frame(session, context->gdi, 0, 0, context->gdi->width, context->gdi->height);
     }
 
     return TRUE;
@@ -114,15 +169,31 @@ static BOOL resize_local_framebuffer(rdpContext* context, UINT32 width, UINT32 h
 static void init_graphics_pipeline(rdpContext* context)
 {
     rdp_session* session = session_from_context(context);
-    if (!context || !context->gdi || !session || !session->gfx) return;
+    if (!context || !context->gdi || !session || !session->gfx || !is_graphics_pipeline_mode(session->render_mode)) return;
 
-    if (!gdi_graphics_pipeline_init(context->gdi, session->gfx))
+    BOOL initialized = is_surface_renderer_mode(session->render_mode)
+        ? gdi_graphics_pipeline_init_ex(context->gdi, session->gfx, NULL, NULL, on_gfx_update_surface_area)
+        : gdi_graphics_pipeline_init(context->gdi, session->gfx);
+
+    if (!initialized)
     {
         fprintf(stderr, "Failed to initialize RDPGFX GDI pipeline\n");
         return;
     }
 
-    printf("[DEBUG] RDPGFX GDI pipeline initialized\n");
+    if (is_surface_renderer_mode(session->render_mode))
+    {
+        session->gfx_on_open = session->gfx->OnOpen;
+        session->gfx->OnOpen = on_gfx_open;
+        session->gfx_caps_confirm = session->gfx->CapsConfirm;
+        session->gfx->CapsConfirm = on_gfx_caps_confirm;
+        session->gfx_surface_command = session->gfx->SurfaceCommand;
+        session->gfx->SurfaceCommand = on_gfx_surface_command;
+        session->gfx_end_frame = session->gfx->EndFrame;
+        session->gfx->EndFrame = on_gfx_end_frame;
+    }
+
+    printf("[DEBUG] RDPGFX GDI pipeline initialized surfaceRenderer=%s\n", is_surface_renderer_mode(session->render_mode) ? "true" : "false");
 }
 
 static UINT32 clamp_uint32(UINT32 value, UINT32 min, UINT32 max)
@@ -171,6 +242,183 @@ static UINT32 normalize_connection_type(int connection_type)
         : CONNECTION_TYPE_WAN;
 }
 
+static bool equals_ignore_case(const char* left, const char* right)
+{
+    if (!left || !right) return false;
+
+    while (*left && *right)
+    {
+        if (tolower((unsigned char)*left) != tolower((unsigned char)*right)) return false;
+        left++;
+        right++;
+    }
+
+    return *left == '\0' && *right == '\0';
+}
+
+static rendering_mode get_configured_rendering_mode(void)
+{
+    const char* value = getenv("RDPILOT_RENDERING_MODE");
+    if (!value || value[0] == '\0') return RENDERING_MODE_CLASSIC_GDI;
+
+    if (equals_ignore_case(value, "rdpgfx-surface") ||
+        equals_ignore_case(value, "rdpgfx_surface") ||
+        equals_ignore_case(value, "gfx-surface") ||
+        equals_ignore_case(value, "gfx_surface") ||
+        equals_ignore_case(value, "surface-renderer") ||
+        equals_ignore_case(value, "surface_renderer") ||
+        equals_ignore_case(value, "surface"))
+    {
+        return RENDERING_MODE_RDPGFX_SURFACE;
+    }
+
+    if (equals_ignore_case(value, "gfx-gdi") ||
+        equals_ignore_case(value, "rdpgfx") ||
+        equals_ignore_case(value, "gfx") ||
+        equals_ignore_case(value, "1") ||
+        equals_ignore_case(value, "true"))
+    {
+        return RENDERING_MODE_GFX_GDI;
+    }
+
+    if (!equals_ignore_case(value, "classic-gdi") &&
+        !equals_ignore_case(value, "gdi") &&
+        !equals_ignore_case(value, "0") &&
+        !equals_ignore_case(value, "false"))
+    {
+        fprintf(stderr, "[RENDER] Unknown RDPILOT_RENDERING_MODE='%s'; using classic-gdi\n", value);
+    }
+
+    return RENDERING_MODE_CLASSIC_GDI;
+}
+
+static const char* rendering_mode_name(rendering_mode mode)
+{
+    if (mode == RENDERING_MODE_RDPGFX_SURFACE) return "rdpgfx-surface";
+    if (mode == RENDERING_MODE_GFX_GDI) return "gfx-gdi";
+    return "classic-gdi";
+}
+
+static bool is_graphics_pipeline_mode(rendering_mode mode)
+{
+    return mode == RENDERING_MODE_GFX_GDI || mode == RENDERING_MODE_RDPGFX_SURFACE;
+}
+
+static bool is_surface_renderer_mode(rendering_mode mode)
+{
+    return mode == RENDERING_MODE_RDPGFX_SURFACE;
+}
+
+static const char* get_gfx_codec_policy(rendering_mode mode)
+{
+    const char* value = getenv("RDPILOT_GFX_CODEC_POLICY");
+    if (value && value[0] != '\0') return value;
+
+    return is_surface_renderer_mode(mode) ? "avc" : "sharp";
+}
+
+static bool env_bool_value(const char* value, bool default_value)
+{
+    if (!value || value[0] == '\0') return default_value;
+    if (equals_ignore_case(value, "1") ||
+        equals_ignore_case(value, "true") ||
+        equals_ignore_case(value, "yes") ||
+        equals_ignore_case(value, "on"))
+    {
+        return true;
+    }
+
+    if (equals_ignore_case(value, "0") ||
+        equals_ignore_case(value, "false") ||
+        equals_ignore_case(value, "no") ||
+        equals_ignore_case(value, "off"))
+    {
+        return false;
+    }
+
+    return default_value;
+}
+
+static bool get_gfx_qoe_ack_enabled(rendering_mode mode)
+{
+    (void)mode;
+    const char* value = getenv("RDPILOT_GFX_QOE_ACK");
+    return env_bool_value(value, false);
+}
+
+static bool get_gfx_frame_ack_enabled(rendering_mode mode)
+{
+    (void)mode;
+    const char* value = getenv("RDPILOT_GFX_FRAME_ACK");
+    return env_bool_value(value, true);
+}
+
+static void configure_graphics_pipeline_settings(rdpSettings* settings, rendering_mode mode)
+{
+    if (!settings || !is_graphics_pipeline_mode(mode)) return;
+
+    const char* policy = get_gfx_codec_policy(mode);
+    if (equals_ignore_case(policy, "server") ||
+        equals_ignore_case(policy, "default") ||
+        equals_ignore_case(policy, "auto"))
+    {
+        return;
+    }
+
+    if (equals_ignore_case(policy, "avc") ||
+        equals_ignore_case(policy, "video") ||
+        equals_ignore_case(policy, "h264"))
+    {
+        freerdp_settings_set_uint32(settings, FreeRDP_GfxCapsFilter, 0);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxProgressiveV2, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxCodecAV1, FALSE);
+        return;
+    }
+
+    if (equals_ignore_case(policy, "avc420") ||
+        equals_ignore_case(policy, "h264-420") ||
+        equals_ignore_case(policy, "h264_420"))
+    {
+        UINT32 caps_filter = 0;
+#if defined(WITH_GFX_AV1)
+        caps_filter = (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4) | (1u << 5) |
+                      (1u << 6) | (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10) |
+                      (1u << 11);
+#else
+        caps_filter = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) |
+                      (1u << 6) | (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10);
+#endif
+        freerdp_settings_set_uint32(settings, FreeRDP_GfxCapsFilter, caps_filter);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxProgressiveV2, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxCodecAV1, FALSE);
+        return;
+    }
+
+    UINT32 caps_filter = 0;
+#if defined(WITH_GFX_AV1)
+    caps_filter = (1u << 0) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) |
+                  (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 11);
+#else
+    caps_filter = (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) |
+                  (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10);
+#endif
+    freerdp_settings_set_uint32(settings, FreeRDP_GfxCapsFilter, caps_filter);
+    freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_GfxProgressiveV2, FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_GfxCodecAV1, FALSE);
+}
+
 static void log_keyboard_settings(const char* phase, rdpSettings* settings)
 {
     if (!settings) return;
@@ -181,6 +429,11 @@ static void log_keyboard_settings(const char* phase, rdpSettings* settings)
            freerdp_settings_get_uint32(settings, FreeRDP_KeyboardType),
            freerdp_settings_get_uint32(settings, FreeRDP_KeyboardSubType),
            freerdp_settings_get_uint32(settings, FreeRDP_KeyboardFunctionKey));
+}
+
+static UINT32 get_gdi_pixel_format(rendering_mode mode)
+{
+    return is_graphics_pipeline_mode(mode) ? PIXEL_FORMAT_BGRX32 : PIXEL_FORMAT_BGRA32;
 }
 
 static UINT32 build_performance_flags(const connection_params* params)
@@ -218,8 +471,20 @@ static BOOL on_end_paint(rdpContext* context)
 
     rdpGdi* gdi = context->gdi;
     if (gdi && gdi->primary_buffer) {
-        log_native_frame_stats(session, (UINT32)gdi->width, (UINT32)gdi->height, (size_t)gdi->width * (size_t)gdi->height * 4u);
-        session->callback(session, (uint8_t*)gdi->primary_buffer, gdi->width, gdi->height);
+        HGDI_WND hwnd = gdi->primary && gdi->primary->hdc ? gdi->primary->hdc->hwnd : NULL;
+        HGDI_RGN invalid = hwnd ? hwnd->invalid : NULL;
+        if (invalid && !invalid->null)
+        {
+            emit_frame(session, gdi, invalid->x, invalid->y, invalid->w, invalid->h);
+        }
+        else if (is_surface_renderer_mode(session->render_mode))
+        {
+            return TRUE;
+        }
+        else
+        {
+            emit_frame(session, gdi, 0, 0, gdi->width, gdi->height);
+        }
     }
 
     return TRUE;
@@ -306,11 +571,19 @@ static void on_channel_disconnected(void* context, const ChannelDisconnectedEven
     else if (strcmp(e->name, RDPGFX_DVC_CHANNEL_NAME) == 0)
     {
         rdpContext* rdp_context = (rdpContext*)context;
-        if (rdp_context && rdp_context->gdi && session && session->gfx)
+        if (rdp_context && rdp_context->gdi && session && session->gfx && is_graphics_pipeline_mode(session->render_mode))
         {
             gdi_graphics_pipeline_uninit(rdp_context->gdi, session->gfx);
         }
-        if (session) session->gfx = NULL;
+        if (session)
+        {
+            session->gfx = NULL;
+            session->gfx_on_open = NULL;
+            session->gfx_caps_confirm = NULL;
+            session->gfx_surface_command = NULL;
+            session->gfx_end_frame = NULL;
+            session->gfx_dirty_pending = false;
+        }
     }
     else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
     {
@@ -322,12 +595,18 @@ static void on_channel_disconnected(void* context, const ChannelDisconnectedEven
 static void on_graphics_reset(void* context, const GraphicsResetEventArgs* e)
 {
     rdpContext* rdp_context = (rdpContext*)context;
-    UINT32 width = freerdp_settings_get_uint32(rdp_context->settings, FreeRDP_DesktopWidth);
-    UINT32 height = freerdp_settings_get_uint32(rdp_context->settings, FreeRDP_DesktopHeight);
+    rdp_session* session = session_from_context(rdp_context);
+    UINT32 width = e && e->width != 0 ? e->width : freerdp_settings_get_uint32(rdp_context->settings, FreeRDP_DesktopWidth);
+    UINT32 height = e && e->height != 0 ? e->height : freerdp_settings_get_uint32(rdp_context->settings, FreeRDP_DesktopHeight);
     printf("[DEBUG] Graphics Reset: %ux%u\n", width, height);
 
+    if (session && is_graphics_pipeline_mode(session->render_mode))
+    {
+        return;
+    }
+
     gdi_free(rdp_context->instance);
-    if (!gdi_init(rdp_context->instance, PIXEL_FORMAT_BGRA32))
+    if (!gdi_init(rdp_context->instance, get_gdi_pixel_format(session ? session->render_mode : RENDERING_MODE_CLASSIC_GDI)))
     {
         fprintf(stderr, "Failed to re-initialize GDI\n");
     }
@@ -337,6 +616,7 @@ static void on_graphics_reset(void* context, const GraphicsResetEventArgs* e)
     rdp_context->update->EndPaint = on_end_paint;
     rdp_context->update->DesktopResize = on_desktop_resize;
     init_graphics_pipeline(rdp_context);
+    resize_local_framebuffer(rdp_context, width, height);
 }
 
 static bool process_pending_resize(rdp_session* session)
@@ -398,7 +678,7 @@ static bool process_pending_resize(rdp_session* session)
     session->last_sent_height = height;
     session->last_resize_tick = now;
 
-    if (!resize_local_framebuffer(session->instance->context, width, height))
+    if (!is_graphics_pipeline_mode(session->render_mode) && !resize_local_framebuffer(session->instance->context, width, height))
     {
         return true;
     }
@@ -417,6 +697,287 @@ static BOOL on_surface_bits(rdpContext* context,
     (void)context;
     (void)cmd;
     return TRUE;
+}
+
+static void log_gfx_decode_stats_if_due(rdp_session* session, UINT16 codec_id)
+{
+    if (!session) return;
+
+    switch (codec_id)
+    {
+        case RDPGFX_CODECID_CLEARCODEC:
+            session->perf_gfx_codec_clear++;
+            break;
+        case RDPGFX_CODECID_CAPROGRESSIVE:
+        case RDPGFX_CODECID_CAPROGRESSIVE_V2:
+            session->perf_gfx_codec_progressive++;
+            break;
+        case RDPGFX_CODECID_PLANAR:
+            session->perf_gfx_codec_planar++;
+            break;
+        case RDPGFX_CODECID_AVC420:
+        case RDPGFX_CODECID_AVC444:
+        case RDPGFX_CODECID_AVC444v2:
+            session->perf_gfx_codec_avc++;
+            break;
+        default:
+            session->perf_gfx_codec_other++;
+            break;
+    }
+
+    ULONGLONG now = GetTickCount64();
+    if (session->perf_gfx_last_log_tick == 0) session->perf_gfx_last_log_tick = now;
+    ULONGLONG elapsed = now - session->perf_gfx_last_log_tick;
+    if (elapsed < 1000) return;
+
+    double seconds = elapsed / 1000.0;
+    double commands_per_second = session->perf_gfx_surface_command_count / seconds;
+    double avg_decode_ms = session->perf_gfx_surface_command_count > 0
+        ? (double)session->perf_gfx_decode_total_ms / (double)session->perf_gfx_surface_command_count
+        : 0.0;
+    printf("[PERF_GFX] commands=%.1f/s decodeAvg=%.2fms decodeMax=%ums codecs clear=%u progressive=%u planar=%u avc=%u other=%u last=%s\n",
+           commands_per_second,
+           avg_decode_ms,
+           session->perf_gfx_decode_max_ms,
+           session->perf_gfx_codec_clear,
+           session->perf_gfx_codec_progressive,
+           session->perf_gfx_codec_planar,
+           session->perf_gfx_codec_avc,
+           session->perf_gfx_codec_other,
+           rdpgfx_get_codec_id_string(codec_id));
+
+    session->perf_gfx_last_log_tick = now;
+    session->perf_gfx_surface_command_count = 0;
+    session->perf_gfx_codec_clear = 0;
+    session->perf_gfx_codec_progressive = 0;
+    session->perf_gfx_codec_planar = 0;
+    session->perf_gfx_codec_avc = 0;
+    session->perf_gfx_codec_other = 0;
+    session->perf_gfx_decode_total_ms = 0;
+    session->perf_gfx_decode_max_ms = 0;
+}
+
+static void log_loop_stats_if_due(rdp_session* session,
+                                  UINT32 total_ms,
+                                  UINT32 input_ms,
+                                  UINT32 clipboard_ms,
+                                  UINT32 check_fds_ms,
+                                  UINT32 events_ms,
+                                  UINT32 resize_ms)
+{
+    if (!session) return;
+
+    ULONGLONG now = GetTickCount64();
+    if (session->perf_loop_last_log_tick == 0) session->perf_loop_last_log_tick = now;
+
+    session->perf_loop_count++;
+    if (total_ms > 50) session->perf_loop_slow_count++;
+    if (total_ms > session->perf_loop_max_total_ms) session->perf_loop_max_total_ms = total_ms;
+    if (input_ms > session->perf_loop_max_input_ms) session->perf_loop_max_input_ms = input_ms;
+    if (clipboard_ms > session->perf_loop_max_clipboard_ms) session->perf_loop_max_clipboard_ms = clipboard_ms;
+    if (check_fds_ms > session->perf_loop_max_check_fds_ms) session->perf_loop_max_check_fds_ms = check_fds_ms;
+    if (events_ms > session->perf_loop_max_events_ms) session->perf_loop_max_events_ms = events_ms;
+    if (resize_ms > session->perf_loop_max_resize_ms) session->perf_loop_max_resize_ms = resize_ms;
+
+    ULONGLONG elapsed = now - session->perf_loop_last_log_tick;
+    if (elapsed < 1000) return;
+
+    printf("[PERF_LOOP] loops=%u slow=%u maxTotal=%ums inputMax=%ums clipboardMax=%ums checkFdsMax=%ums eventsMax=%ums resizeMax=%ums\n",
+           session->perf_loop_count,
+           session->perf_loop_slow_count,
+           session->perf_loop_max_total_ms,
+           session->perf_loop_max_input_ms,
+           session->perf_loop_max_clipboard_ms,
+           session->perf_loop_max_check_fds_ms,
+           session->perf_loop_max_events_ms,
+           session->perf_loop_max_resize_ms);
+
+    session->perf_loop_last_log_tick = now;
+    session->perf_loop_count = 0;
+    session->perf_loop_slow_count = 0;
+    session->perf_loop_max_total_ms = 0;
+    session->perf_loop_max_input_ms = 0;
+    session->perf_loop_max_clipboard_ms = 0;
+    session->perf_loop_max_check_fds_ms = 0;
+    session->perf_loop_max_events_ms = 0;
+    session->perf_loop_max_resize_ms = 0;
+}
+
+static UINT on_gfx_open(RdpgfxClientContext* context, BOOL* do_caps_advertise, BOOL* do_frame_acks)
+{
+    if (!context || !context->custom) return CHANNEL_RC_OK;
+
+    rdpGdi* gdi = (rdpGdi*)context->custom;
+    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
+    UINT rc = CHANNEL_RC_OK;
+    if (session && session->gfx_on_open)
+    {
+        rc = session->gfx_on_open(context, do_caps_advertise, do_frame_acks);
+        if (rc != CHANNEL_RC_OK) return rc;
+    }
+
+    if (session && do_frame_acks)
+    {
+        *do_frame_acks = get_gfx_frame_ack_enabled(session->render_mode) ? TRUE : FALSE;
+    }
+
+    return CHANNEL_RC_OK;
+}
+
+static const char* gfx_caps_version_name(UINT32 version)
+{
+    switch (version)
+    {
+        case RDPGFX_CAPVERSION_8:
+            return "RDPGFX_CAPVERSION_8";
+        case RDPGFX_CAPVERSION_81:
+            return "RDPGFX_CAPVERSION_81";
+        case RDPGFX_CAPVERSION_10:
+            return "RDPGFX_CAPVERSION_10";
+        case RDPGFX_CAPVERSION_101:
+            return "RDPGFX_CAPVERSION_101";
+        case RDPGFX_CAPVERSION_102:
+            return "RDPGFX_CAPVERSION_102";
+        case RDPGFX_CAPVERSION_103:
+            return "RDPGFX_CAPVERSION_103";
+        case RDPGFX_CAPVERSION_104:
+            return "RDPGFX_CAPVERSION_104";
+        case RDPGFX_CAPVERSION_105:
+            return "RDPGFX_CAPVERSION_105";
+        case RDPGFX_CAPVERSION_106:
+            return "RDPGFX_CAPVERSION_106";
+        case RDPGFX_CAPVERSION_106_ERR:
+            return "RDPGFX_CAPVERSION_106_ERR";
+        case RDPGFX_CAPVERSION_107:
+            return "RDPGFX_CAPVERSION_107";
+#if defined(RDPGFX_CAPVERSION_FRDP_1)
+        case RDPGFX_CAPVERSION_FRDP_1:
+            return "RDPGFX_CAPVERSION_FRDP_1";
+#endif
+        default:
+            return "unknown";
+    }
+}
+
+static UINT on_gfx_caps_confirm(RdpgfxClientContext* context, const RDPGFX_CAPS_CONFIRM_PDU* capsConfirm)
+{
+    if (!context || !context->custom) return CHANNEL_RC_OK;
+
+    rdpGdi* gdi = (rdpGdi*)context->custom;
+    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
+    if (capsConfirm && capsConfirm->capsSet)
+    {
+        printf("[RDPGFX] capsConfirm version=%s 0x%08X flags=0x%08X\n",
+               gfx_caps_version_name(capsConfirm->capsSet->version),
+               capsConfirm->capsSet->version,
+               capsConfirm->capsSet->flags);
+    }
+
+    if (session && session->gfx_caps_confirm)
+    {
+        return session->gfx_caps_confirm(context, capsConfirm);
+    }
+
+    return CHANNEL_RC_OK;
+}
+
+static UINT on_gfx_surface_command(RdpgfxClientContext* context, const RDPGFX_SURFACE_COMMAND* cmd)
+{
+    if (!context || !context->custom || !cmd) return ERROR_INVALID_PARAMETER;
+
+    rdpGdi* gdi = (rdpGdi*)context->custom;
+    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
+    if (!session || !session->gfx_surface_command) return CHANNEL_RC_OK;
+
+    ULONGLONG start = GetTickCount64();
+    UINT rc = session->gfx_surface_command(context, cmd);
+    UINT32 elapsed = (UINT32)(GetTickCount64() - start);
+
+    session->perf_gfx_surface_command_count++;
+    session->perf_gfx_decode_total_ms += elapsed;
+    if (elapsed > session->perf_gfx_decode_max_ms) session->perf_gfx_decode_max_ms = elapsed;
+    log_gfx_decode_stats_if_due(session, (UINT16)cmd->codecId);
+    return rc;
+}
+
+static UINT on_gfx_update_surface_area(RdpgfxClientContext* context, UINT16 surfaceId, UINT32 nrRects, const RECTANGLE_16* rects)
+{
+    if (!context || !context->custom || !context->GetSurfaceData) return ERROR_INVALID_PARAMETER;
+    if (nrRects == 0 || !rects) return CHANNEL_RC_OK;
+
+    rdpGdi* gdi = (rdpGdi*)context->custom;
+    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
+    gdiGfxSurface* surface = (gdiGfxSurface*)context->GetSurfaceData(context, surfaceId);
+    if (!session || !surface) return CHANNEL_RC_OK;
+
+    surface->handleInUpdateSurfaceArea = FALSE;
+    if (!surface->outputMapped || surface->windowMapped || !surface->data) return CHANNEL_RC_OK;
+    if (surface->outputTargetWidth != surface->mappedWidth || surface->outputTargetHeight != surface->mappedHeight) return CHANNEL_RC_OK;
+    if (surface->format != PIXEL_FORMAT_BGRA32 && surface->format != PIXEL_FORMAT_BGRX32) return CHANNEL_RC_OK;
+
+    for (UINT32 i = 0; i < nrRects; i++)
+    {
+        UINT32 left = rects[i].left;
+        UINT32 top = rects[i].top;
+        UINT32 right = rects[i].right;
+        UINT32 bottom = rects[i].bottom;
+        if (right <= left || bottom <= top) continue;
+
+        if (right > surface->mappedWidth) right = surface->mappedWidth;
+        if (bottom > surface->mappedHeight) bottom = surface->mappedHeight;
+        if (right <= left || bottom <= top) continue;
+
+        if (!session->gfx_dirty_pending || session->gfx_dirty_surface_id != surfaceId)
+        {
+            session->gfx_dirty_pending = true;
+            session->gfx_dirty_surface_id = surfaceId;
+            session->gfx_dirty_left = left;
+            session->gfx_dirty_top = top;
+            session->gfx_dirty_right = right;
+            session->gfx_dirty_bottom = bottom;
+        }
+        else
+        {
+            if (left < session->gfx_dirty_left) session->gfx_dirty_left = left;
+            if (top < session->gfx_dirty_top) session->gfx_dirty_top = top;
+            if (right > session->gfx_dirty_right) session->gfx_dirty_right = right;
+            if (bottom > session->gfx_dirty_bottom) session->gfx_dirty_bottom = bottom;
+        }
+    }
+
+    surface->handleInUpdateSurfaceArea = TRUE;
+    return CHANNEL_RC_OK;
+}
+
+static UINT on_gfx_end_frame(RdpgfxClientContext* context, const RDPGFX_END_FRAME_PDU* endFrame)
+{
+    if (!context || !context->custom) return CHANNEL_RC_OK;
+
+    rdpGdi* gdi = (rdpGdi*)context->custom;
+    rdp_session* session = gdi && gdi->context ? session_from_context(gdi->context) : NULL;
+    UINT rc = session && session->gfx_end_frame ? session->gfx_end_frame(context, endFrame) : CHANNEL_RC_OK;
+    if (!session || !session->gfx_dirty_pending || !context->GetSurfaceData) return rc;
+
+    gdiGfxSurface* surface = (gdiGfxSurface*)context->GetSurfaceData(context, session->gfx_dirty_surface_id);
+    if (surface && surface->data && surface->outputMapped && !surface->windowMapped)
+    {
+        UINT32 left = session->gfx_dirty_left;
+        UINT32 top = session->gfx_dirty_top;
+        UINT32 right = session->gfx_dirty_right;
+        UINT32 bottom = session->gfx_dirty_bottom;
+        if (right > left && bottom > top)
+        {
+            INT32 dirty_width = (INT32)(right - left);
+            INT32 dirty_height = (INT32)(bottom - top);
+            INT32 dest_x = (INT32)surface->outputOriginX + (INT32)left;
+            INT32 dest_y = (INT32)surface->outputOriginY + (INT32)top;
+            BYTE* data = surface->data + (size_t)top * surface->scanline + (size_t)left * 4u;
+            emit_frame_data(session, data, gdi->width, gdi->height, dest_x, dest_y, dirty_width, dirty_height, (INT32)surface->scanline);
+        }
+    }
+
+    session->gfx_dirty_pending = false;
+    return rc;
 }
 
 static DWORD on_verify_certificate_ex(freerdp* instance, const char* host, UINT16 port,
@@ -485,6 +1046,11 @@ static void cleanup_instance(rdp_session* session)
     session->disp = NULL;
     session->cliprdr = NULL;
     session->gfx = NULL;
+    session->gfx_on_open = NULL;
+    session->gfx_caps_confirm = NULL;
+    session->gfx_surface_command = NULL;
+    session->gfx_end_frame = NULL;
+    session->gfx_dirty_pending = false;
     session->disp_ready = false;
 }
 
@@ -560,14 +1126,25 @@ static bool setup_instance(rdp_session* session, const connection_params* params
     freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, FALSE);
 
     // Disable FreeRDP's own window/UI creation
+    freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_WINDOWS);
+    freerdp_settings_set_uint32(settings, FreeRDP_OsMinorType, OSMINORTYPE_WINDOWS_NT);
     freerdp_settings_set_bool(settings, FreeRDP_DeactivateClientDecoding, FALSE);
-    freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
+    freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, is_graphics_pipeline_mode(session->render_mode) ? FALSE : TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE);
 
     freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportMonitorLayoutPdu, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline,
+                              is_graphics_pipeline_mode(session->render_mode) ? TRUE : FALSE);
+    configure_graphics_pipeline_settings(settings, session->render_mode);
+    if (is_graphics_pipeline_mode(session->render_mode))
+    {
+        bool frame_ack = get_gfx_frame_ack_enabled(session->render_mode);
+        bool qoe_ack = get_gfx_qoe_ack_enabled(session->render_mode);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxSendQoeAck, qoe_ack ? TRUE : FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxSuspendFrameAck, frame_ack ? FALSE : TRUE);
+    }
     freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE);
     freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask,
@@ -587,18 +1164,53 @@ static bool setup_instance(rdp_session* session, const connection_params* params
     freerdp_settings_set_bool(settings, FreeRDP_CompressionEnabled, params->compression ? TRUE : FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_BitmapCacheEnabled, params->bitmap_cache ? TRUE : FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_BitmapCachePersistEnabled, FALSE);
-    freerdp_settings_set_uint32(settings, FreeRDP_ConnectionType, normalize_connection_type(params->connection_type));
-    freerdp_settings_set_uint32(settings, FreeRDP_PerformanceFlags, build_performance_flags(params));
-    freerdp_settings_set_bool(settings, FreeRDP_DisableWallpaper, params->desktop_wallpaper ? FALSE : TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_DisableFullWindowDrag, params->full_window_drag ? FALSE : TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_DisableMenuAnims, params->menu_animations ? FALSE : TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_DisableThemes, params->themes ? FALSE : TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_AllowFontSmoothing, params->font_smoothing ? TRUE : FALSE);
+    if (is_graphics_pipeline_mode(session->render_mode))
+    {
+        freerdp_settings_set_uint32(settings, FreeRDP_ConnectionType, CONNECTION_TYPE_LAN);
+        freerdp_settings_set_uint32(settings, FreeRDP_PerformanceFlags, 0);
+        freerdp_settings_set_bool(settings, FreeRDP_DisableWallpaper, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_DisableFullWindowDrag, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_DisableMenuAnims, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_DisableThemes, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_AllowFontSmoothing, TRUE);
+    }
+    else
+    {
+        freerdp_settings_set_uint32(settings, FreeRDP_ConnectionType, normalize_connection_type(params->connection_type));
+        freerdp_settings_set_uint32(settings, FreeRDP_PerformanceFlags, build_performance_flags(params));
+        freerdp_settings_set_bool(settings, FreeRDP_DisableWallpaper, params->desktop_wallpaper ? FALSE : TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_DisableFullWindowDrag, params->full_window_drag ? FALSE : TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_DisableMenuAnims, params->menu_animations ? FALSE : TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_DisableThemes, params->themes ? FALSE : TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_AllowFontSmoothing, params->font_smoothing ? TRUE : FALSE);
+    }
 
+    printf("[RENDER] mode=%s supportGraphicsPipeline=%s\n",
+           rendering_mode_name(session->render_mode),
+           is_graphics_pipeline_mode(session->render_mode) ? "true" : "false");
+    if (is_graphics_pipeline_mode(session->render_mode))
+    {
+        printf("[RENDER] gfxCodecPolicy=%s\n", get_gfx_codec_policy(session->render_mode));
+        printf("[RENDER] gfxFrameAck=%s gfxQoeAck=%s\n",
+               get_gfx_frame_ack_enabled(session->render_mode) ? "on" : "off",
+               get_gfx_qoe_ack_enabled(session->render_mode) ? "on" : "off");
+        printf("[RENDER] gfxCapsFilter=0x%08X\n",
+               freerdp_settings_get_uint32(settings, FreeRDP_GfxCapsFilter));
+    }
+    printf("[RENDER] connectionType=%u performanceFlags=0x%08X\n",
+           freerdp_settings_get_uint32(settings, FreeRDP_ConnectionType),
+           freerdp_settings_get_uint32(settings, FreeRDP_PerformanceFlags));
     printf("[DEBUG] Channels set up, connecting...\n");
     freerdp_settings_set_string(settings, FreeRDP_ClientHostname, "RDPilot");
 
-    freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, normalize_color_depth(params->color_depth));
+    UINT32 color_depth = normalize_color_depth(params->color_depth);
+    if (is_graphics_pipeline_mode(session->render_mode) && color_depth < 32)
+    {
+        color_depth = 32;
+    }
+    freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, color_depth);
+    printf("[RENDER] colorDepth=%u\n", color_depth);
+
     UINT32 desktop_width = (UINT32)params->width;
     UINT32 desktop_height = (UINT32)params->height;
     normalize_resolution(&desktop_width, &desktop_height);
@@ -722,7 +1334,7 @@ static DWORD WINAPI rdp_thread_func(LPVOID lpParam) {
 
     emit_status(session, 1, NULL);
 
-    gdi_init(session->instance, PIXEL_FORMAT_BGRA32);
+    gdi_init(session->instance, get_gdi_pixel_format(session->render_mode));
 
     // Hook callbacks after GDI init as it might override them
     session->instance->context->update->SurfaceBits = on_surface_bits;
@@ -733,10 +1345,26 @@ static DWORD WINAPI rdp_thread_func(LPVOID lpParam) {
     free(params);
 
     while (session->running) {
-        process_pending_input(session);
-        process_pending_clipboard(session);
+        ULONGLONG loop_start = GetTickCount64();
 
+        ULONGLONG phase_start = GetTickCount64();
+        process_pending_input(session);
+        UINT32 input_ms = (UINT32)(GetTickCount64() - phase_start);
+
+        phase_start = GetTickCount64();
+        process_pending_clipboard(session);
+        UINT32 clipboard_ms = (UINT32)(GetTickCount64() - phase_start);
+
+        phase_start = GetTickCount64();
         if (!freerdp_check_fds(session->instance)) {
+            UINT32 check_fds_ms = (UINT32)(GetTickCount64() - phase_start);
+            log_loop_stats_if_due(session,
+                                  (UINT32)(GetTickCount64() - loop_start),
+                                  input_ms,
+                                  clipboard_ms,
+                                  check_fds_ms,
+                                  0,
+                                  0);
             // If check_fds fails, it might be a temporary state or a disconnect
             if (freerdp_get_last_error(session->instance->context) == 0) {
                 Sleep(10);
@@ -744,8 +1372,10 @@ static DWORD WINAPI rdp_thread_func(LPVOID lpParam) {
             }
             break;
         }
+        UINT32 check_fds_ms = (UINT32)(GetTickCount64() - phase_start);
 
         // Handle channel events
+        phase_start = GetTickCount64();
         HANDLE eventHandles[64];
         DWORD eventCount = freerdp_get_event_handles(session->instance->context, eventHandles, 64);
         if (eventCount > 0)
@@ -758,12 +1388,23 @@ static DWORD WINAPI rdp_thread_func(LPVOID lpParam) {
                 }
             }
         }
+        UINT32 events_ms = (UINT32)(GetTickCount64() - phase_start);
 
         if (freerdp_shall_disconnect_context(session->instance->context))
             break;
 
+        phase_start = GetTickCount64();
         if (!process_pending_resize(session))
             break;
+        UINT32 resize_ms = (UINT32)(GetTickCount64() - phase_start);
+
+        log_loop_stats_if_due(session,
+                              (UINT32)(GetTickCount64() - loop_start),
+                              input_ms,
+                              clipboard_ms,
+                              check_fds_ms,
+                              events_ms,
+                              resize_ms);
 
         Sleep(2);
     }
@@ -789,6 +1430,7 @@ rdp_session* rdp_session_connect(const char* host, const char* connect_host, con
     session->clipboard_text_callback = clipboard_callback;
     session->status_callback = status_callback;
     session->certificate_decision_callback = certificate_decision_callback;
+    session->render_mode = get_configured_rendering_mode();
     InitializeCriticalSection(&session->resize_lock);
     InitializeCriticalSection(&session->input_lock);
     InitializeCriticalSection(&session->clipboard_lock);
