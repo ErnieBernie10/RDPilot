@@ -68,9 +68,9 @@ Shared-buffer presentation (mirrors `wfreerdp.exe`):
 - `FreeRDP_SoftwareGdi` is now `TRUE` in gfx mode and the wrapper uses FreeRDP's standard `gdi_graphics_pipeline_init` (no `gdi_graphics_pipeline_init_ex`, no `SurfaceCommand`/`EndFrame`/`UpdateSurfaceArea` overrides, no surface-renderer dirty tracking).
 - FreeRDP decodes RDPEGFX surfaces directly into the GDI primary buffer (`gdi->primary_buffer`) using `PIXEL_FORMAT_BGRX32`.
 - `on_end_paint` (native, RDP thread) unions `hwnd->cinvalid[]` into a single extents rect, stores it into the native pending slot under `frame_lock`, and invokes the C# `FrameCallback` with the *live* `gdi->primary_buffer` pointer plus the dirty extents. **No pixel copy happens on the RDP thread.** This mirrors `wf_end_paint`, which only calls `InvalidateRect`.
-- `rdp_session_get_framebuffer` (UI thread) atomically consumes the native pending flag, returns the current live `primary_buffer` pointer, current desktop dims and stride, and the pending dirty rect. The returned pointer is only valid until the next `gdi_resize`/`gdi_free`; UI-thread callers must finish copying before yielding.
-- `resize_local_framebuffer` bumps `buffer_generation` under `frame_lock` after `gdi_resize` succeeds, resets the pending dirty rect to full screen, and notifies C#. The UI thread detects a dims mismatch between enqueue and present and repaints full screen instead of using a stale dirty rect.
-- The C# `FrameCallback` (`OnFrameReceived`) must not copy bytes; it records the dirty rect/dims into the `ManagedFramePresenter` pending slot. `ManagedFramePresenter.Present` runs on the UI thread, calls `rdp_session_get_framebuffer`, recreates the `WriteableBitmap` on resize, does a single per-row `Buffer.MemoryCopy` of the dirty rect into the bitmap, calls `AddDirtyRect`, and triggers one `InvalidateVisual` per logical desktop frame.
+- `rdp_session_present` (UI thread) atomically copies the dirty rect from the live `gdi->primary_buffer` into a caller-provided destination buffer **under `frame_lock`**, which is also held across `gdi_resize`. This prevents the primary buffer from being freed/reallocated mid-copy (unlike `wfreerdp`, which runs decode and present on a single message thread, our RDP thread and UI thread are separate). The function returns the dirty rect or signals a resize race so the caller can recreate its bitmap.
+- `resize_local_framebuffer` holds `frame_lock` across `gdi_resize`, then resets the pending dirty rect to full screen and notifies C# via the `FrameCallback`.
+- The C# `FrameCallback` (`OnFrameReceived`) does not copy bytes; it records the dirty rect/dims and posts a UI-thread present. `ManagedFramePresenter.Present` runs on the UI thread, calls `rdp_session_present` (which does the locked copy natively), recreates the `WriteableBitmap` on resize, and triggers one `InvalidateVisual` per logical desktop frame.
 - The managed renderer keeps only the newest pending frame geometry (last-write-wins with dirty-rect union across frames that arrive while a present is already queued). Intermediate frames are intentionally dropped to bound latency under drag, exactly like Windows coalescing `InvalidateRect` calls.
 
 RDPGFX investigation notes (historical context):
@@ -126,17 +126,26 @@ Credential storage:
 - Linux password save/load requires a working Secret Service session and `secret-tool`; do not silently fall back to plaintext.
 - Secret keys are derived from the saved connection ID with `SecretStore.PasswordKey` and `SecretStore.GatewayPasswordKey`.
 
-The initial RDP size comes from the measured `ScrollViewer` viewport, not from the `Image` bounds. The `Image` uses `Stretch="None"`, so its bounds can remain at the old remote bitmap size and should not be used as the target resolution.
+The initial RDP size comes from the measured `ScrollViewer` viewport (in DIPs) multiplied by `Window.RenderScaling` to get physical pixels. The `Image` uses `Stretch="Fill"` with explicit `Width`/`Height` bound to `SelectedSession.DisplayWidth`/`DisplayHeight` (= framebuffer pixels / render scaling), so the bitmap maps 1:1 to physical display pixels → sharp on both 100% and scaled displays.
 
 The startup window is intentionally large (`1440x900`) with `MinWidth="900"` and `MinHeight="600"` so the first connection gets a usable initial desktop size.
 
 Keyboard handling is scoped to the RDP image but registered on the window's tunnel route with handled events included. This keeps chords such as `Ctrl+Tab` from losing key-up events while still allowing connection text boxes to receive normal typing when focused.
 
+## HiDPI Notes
+
+- The host's render scaling is read from `Window.RenderScaling` (a `TopLevel` property). The view (`RdpViewportView`) computes physical pixel dimensions = DIP viewport size × render scaling, and passes them to the native wrapper as `DesktopWidth`/`DesktopHeight`.
+- DPI scale percentage is passed to `rdp_session_connect` at connect time via `dpi_scale_percent`. The native wrapper clamps it to the RDP-valid steps (100/140/180) and sets `FreeRDP_DesktopScaleFactor`/`FreeRDP_DeviceScaleFactor` accordingly. This makes the remote session DPI-aware so text/menus render at the right size on scaled displays.
+- DPI scale is **locked at connect time** — `rdp_session_update_resolution` does NOT change the DPI factors. The Windows RDP server does not reliably handle mid-session `desktopScaleFactor` changes (UWP processes like the Start Menu don't reflow). Only the pixel resolution changes dynamically when the window moves between monitors with different DPI. This matches mstsc behaviour.
+- `ManagedFramePresenter` stores `_renderScaling` for coordinate scaling (pointer events multiply DIP coords by `_renderScaling` to get desktop coords) and for `DisplayWidth`/`DisplayHeight` computation (so the Avalonia `Image` is sized correctly in DIPs).
+- `Window.LayoutUpdated` is monitored for render-scaling changes (e.g. window dragged to a different-DPI monitor). The handler triggers a resolution update with the new physical pixel size while keeping the connect-time DPI scale.
+- Skia (Avalonia's default renderer) **ignores bitmap DPI** — `IBitmap.Dpi` always returns 96 DPI regardless of the `Vector` passed to the `WriteableBitmap` constructor. This is why we use explicit `Image.Width`/`Height` binding + `Stretch="Fill"` instead of relying on bitmap DPI for display sizing.
+
 ## Security Notes
 
 Credentials were previously hardcoded in the view model. Do not reintroduce real credentials into source files.
 
-The native wrapper currently sets `FreeRDP_IgnoreCertificate = TRUE`. This is acceptable only for local experimentation; a proper certificate review/trust flow is needed before packaging or real use.
+The native wrapper sets `FreeRDP_IgnoreCertificate = FALSE` and provides a `CertificateDecisionCallback` so the host can prompt the user to accept/reject certificates. Trusted fingerprints can be persisted via `ICertificateTrustStore`.
 
 ## Current Verification
 

@@ -52,13 +52,7 @@ internal sealed class ManagedFramePresenter : IDisposable
 
     public void UpdateRenderScaling(double scaling)
     {
-        if (scaling <= 0) return;
-        var old = _renderScaling;
-        _renderScaling = scaling;
-        if (Math.Abs(old - scaling) > 0.001)
-        {
-            _screen = null;
-        }
+        if (scaling > 0) _renderScaling = scaling;
     }
 
     public void EnqueueFrame(int width, int height)

@@ -229,7 +229,6 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
         if (renderScaling > 0)
         {
             _renderScaling = renderScaling;
-            _dpiScalePercent = (uint)Math.Max(100, Math.Round(renderScaling * 100));
             _framePresenter.UpdateRenderScaling(renderScaling);
         }
 

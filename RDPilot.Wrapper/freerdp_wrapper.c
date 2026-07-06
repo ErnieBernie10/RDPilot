@@ -809,9 +809,6 @@ static bool process_pending_resize(rdp_session* session)
     layout.DesktopScaleFactor = rdp_clamp_scale_percent(session->dpi_scale_percent);
     layout.DeviceScaleFactor = rdp_clamp_scale_percent(session->dpi_scale_percent);
 
-    printf("[DEBUG] SendMonitorLayout: %ux%u scaleFactor=%u/%u\n",
-           width, height, layout.DesktopScaleFactor, layout.DeviceScaleFactor);
-
     UINT rc = session->disp->SendMonitorLayout(session->disp, 1, &layout);
     if (rc != CHANNEL_RC_OK)
     {
@@ -1116,7 +1113,7 @@ static bool setup_instance(rdp_session* session, const connection_params* params
         color_depth = 32;
     }
     freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, color_depth);
-    printf("[RENDER] colorDepth=%u dpiScalePercent=%u\n", color_depth, session->dpi_scale_percent);
+    printf("[RENDER] colorDepth=%u\n", color_depth);
 
     UINT32 desktop_width = (UINT32)params->width;
     UINT32 desktop_height = (UINT32)params->height;
@@ -1434,16 +1431,9 @@ void rdp_session_free(rdp_session* session) {
 
 void rdp_session_update_resolution(rdp_session* session, int width, int height, uint32_t dpi_scale_percent) {
     if (!session || width <= 0 || height <= 0) return;
-    if (dpi_scale_percent > 0)
-    {
-        session->dpi_scale_percent = dpi_scale_percent;
-        if (session->instance && session->instance->context)
-        {
-            rdpSettings* settings = session->instance->context->settings;
-            UINT32 clamped = rdp_clamp_scale_percent(dpi_scale_percent);
-            freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, clamped);
-            freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, clamped);
-        }
-    }
+    // DPI scale is locked at connect time. The Windows RDP server does not reliably handle
+    // mid-session desktopScaleFactor changes (UWP processes like the Start Menu don't reflow).
+    // We only change the resolution; the server keeps the DPI from the initial connection.
+    (void)dpi_scale_percent;
     queue_resolution_update(session, (UINT32)width, (UINT32)height);
 }
