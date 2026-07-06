@@ -297,9 +297,26 @@ static UINT32 clamp_uint32(UINT32 value, UINT32 min, UINT32 max)
     return value;
 }
 
-static UINT32 physical_size_from_pixels(UINT32 pixels)
+// Windows RDP server only accepts three values for desktopScaleFactor/deviceScaleFactor:
+// 100 (96 DPI), 140 (134 DPI), 180 (173 DPI). Clamp the host's reported percentage to the
+// nearest valid step so the server honours it. Sending 200 or 125 silently falls back to 100.
+static UINT32 rdp_clamp_scale_percent(uint32_t pct)
 {
-    return clamp_uint32((pixels * 254 + 375) / 750, DISPLAY_CONTROL_MIN_PHYSICAL_MONITOR_WIDTH,
+    if (pct >= 150) return 180;
+    if (pct >= 125) return 140;
+    return 100;
+}
+
+static UINT32 dpi_from_scale_percent(uint32_t pct)
+{
+    return 96u * rdp_clamp_scale_percent(pct) / 100u;
+}
+
+static UINT32 physical_size_mm_with_dpi(UINT32 pixels, UINT32 dpi)
+{
+    if (dpi == 0) dpi = 96;
+    UINT32 mm = (pixels * 254u + dpi * 5u) / (dpi * 10u);
+    return clamp_uint32(mm, DISPLAY_CONTROL_MIN_PHYSICAL_MONITOR_WIDTH,
                         DISPLAY_CONTROL_MAX_PHYSICAL_MONITOR_WIDTH);
 }
 
@@ -785,11 +802,15 @@ static bool process_pending_resize(rdp_session* session)
     layout.Left = 0;
     layout.Width = width;
     layout.Height = height;
-    layout.PhysicalWidth = physical_size_from_pixels(width);
-    layout.PhysicalHeight = physical_size_from_pixels(height);
+    UINT32 effective_dpi = dpi_from_scale_percent(session->dpi_scale_percent);
+    layout.PhysicalWidth = physical_size_mm_with_dpi(width, effective_dpi);
+    layout.PhysicalHeight = physical_size_mm_with_dpi(height, effective_dpi);
     layout.Orientation = ORIENTATION_LANDSCAPE;
-    layout.DesktopScaleFactor = freerdp_settings_get_uint32(settings, FreeRDP_DesktopScaleFactor);
-    layout.DeviceScaleFactor = freerdp_settings_get_uint32(settings, FreeRDP_DeviceScaleFactor);
+    layout.DesktopScaleFactor = rdp_clamp_scale_percent(session->dpi_scale_percent);
+    layout.DeviceScaleFactor = rdp_clamp_scale_percent(session->dpi_scale_percent);
+
+    printf("[DEBUG] SendMonitorLayout: %ux%u scaleFactor=%u/%u\n",
+           width, height, layout.DesktopScaleFactor, layout.DeviceScaleFactor);
 
     UINT rc = session->disp->SendMonitorLayout(session->disp, 1, &layout);
     if (rc != CHANNEL_RC_OK)
@@ -1029,6 +1050,9 @@ static bool setup_instance(rdp_session* session, const connection_params* params
         freerdp_settings_set_bool(settings, FreeRDP_GfxSuspendFrameAck, frame_ack ? FALSE : TRUE);
     }
     freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, TRUE);
+    UINT32 clamped_scale = rdp_clamp_scale_percent(session->dpi_scale_percent);
+    freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, clamped_scale);
+    freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, clamped_scale);
     freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE);
     freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask,
                                 CLIPRDR_FLAG_LOCAL_TO_REMOTE | CLIPRDR_FLAG_REMOTE_TO_LOCAL);
@@ -1092,7 +1116,7 @@ static bool setup_instance(rdp_session* session, const connection_params* params
         color_depth = 32;
     }
     freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, color_depth);
-    printf("[RENDER] colorDepth=%u\n", color_depth);
+    printf("[RENDER] colorDepth=%u dpiScalePercent=%u\n", color_depth, session->dpi_scale_percent);
 
     UINT32 desktop_width = (UINT32)params->width;
     UINT32 desktop_height = (UINT32)params->height;
@@ -1110,11 +1134,13 @@ static bool setup_instance(rdp_session* session, const connection_params* params
     monitors[0].y = 0;
     monitors[0].width = desktop_width;
     monitors[0].height = desktop_height;
-    monitors[0].attributes.physicalWidth = physical_size_from_pixels(desktop_width);
-    monitors[0].attributes.physicalHeight = physical_size_from_pixels(desktop_height);
+    UINT32 monitor_scale = rdp_clamp_scale_percent(session->dpi_scale_percent);
+    UINT32 effective_dpi = dpi_from_scale_percent(session->dpi_scale_percent);
+    monitors[0].attributes.physicalWidth = physical_size_mm_with_dpi(desktop_width, effective_dpi);
+    monitors[0].attributes.physicalHeight = physical_size_mm_with_dpi(desktop_height, effective_dpi);
     monitors[0].attributes.orientation = ORIENTATION_LANDSCAPE;
-    monitors[0].attributes.desktopScaleFactor = 100;
-    monitors[0].attributes.deviceScaleFactor = 100;
+    monitors[0].attributes.desktopScaleFactor = monitor_scale;
+    monitors[0].attributes.deviceScaleFactor = monitor_scale;
     monitors[0].is_primary = TRUE;
 
     freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorDefArray, monitors, 1);
@@ -1311,11 +1337,12 @@ rdp_session* rdp_session_connect(const char* host, const char* connect_host, con
                                  const char* gateway_host, const char* gateway_domain, const char* gateway_user, const char* gateway_password,
                                  int width, int height, int color_depth, bool compression, bool font_smoothing, bool bitmap_cache,
                                  bool desktop_wallpaper, bool themes, bool menu_animations, bool full_window_drag, int connection_type,
-                                 uint32_t keyboard_layout,
+                                 uint32_t keyboard_layout, uint32_t dpi_scale_percent,
                                  FrameCallback frame_callback, ClipboardTextCallback clipboard_callback, StatusCallback status_callback, CertificateDecisionCallback certificate_decision_callback) {
     rdp_session* session = calloc(1, sizeof(rdp_session));
     if (!session) return NULL;
 
+    session->dpi_scale_percent = dpi_scale_percent == 0 ? 100 : dpi_scale_percent;
     session->callback = frame_callback;
     session->clipboard_text_callback = clipboard_callback;
     session->status_callback = status_callback;
@@ -1405,7 +1432,18 @@ void rdp_session_free(rdp_session* session) {
     free(session);
 }
 
-void rdp_session_update_resolution(rdp_session* session, int width, int height) {
+void rdp_session_update_resolution(rdp_session* session, int width, int height, uint32_t dpi_scale_percent) {
     if (!session || width <= 0 || height <= 0) return;
+    if (dpi_scale_percent > 0)
+    {
+        session->dpi_scale_percent = dpi_scale_percent;
+        if (session->instance && session->instance->context)
+        {
+            rdpSettings* settings = session->instance->context->settings;
+            UINT32 clamped = rdp_clamp_scale_percent(dpi_scale_percent);
+            freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, clamped);
+            freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, clamped);
+        }
+    }
     queue_resolution_update(session, (UINT32)width, (UINT32)height);
 }

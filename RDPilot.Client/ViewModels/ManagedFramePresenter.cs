@@ -18,6 +18,7 @@ internal sealed class ManagedFramePresenter : IDisposable
     private WriteableBitmap? _screen;
     private int _presentQueued;
     private int _pendingCount;
+    private double _renderScaling = 1.0;
     private long _lastPerfLogTicks = Stopwatch.GetTimestamp();
     private long _framesReceived;
     private long _framesPresented;
@@ -35,16 +36,28 @@ internal sealed class ManagedFramePresenter : IDisposable
 
     public delegate bool PresentDelegate(IntPtr dest, int destStride, int destWidth, int destHeight, out int dirtyX, out int dirtyY, out int dirtyWidth, out int dirtyHeight, out int fbWidth, out int fbHeight);
 
-    public ManagedFramePresenter(string sessionTitle, int width, int height, Action<WriteableBitmap?> setScreen, Action requestRedraw, PresentDelegate present, bool initializeBitmap = true)
+    public ManagedFramePresenter(string sessionTitle, int width, int height, Action<WriteableBitmap?> setScreen, Action requestRedraw, PresentDelegate present, double renderScaling = 1.0, bool initializeBitmap = true)
     {
         _sessionTitle = sessionTitle;
         _setScreen = setScreen;
         _requestRedraw = requestRedraw;
         _present = present;
+        _renderScaling = renderScaling > 0 ? renderScaling : 1.0;
         if (initializeBitmap)
         {
             _screen = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
             _setScreen(_screen);
+        }
+    }
+
+    public void UpdateRenderScaling(double scaling)
+    {
+        if (scaling <= 0) return;
+        var old = _renderScaling;
+        _renderScaling = scaling;
+        if (Math.Abs(old - scaling) > 0.001)
+        {
+            _screen = null;
         }
     }
 
@@ -131,10 +144,20 @@ internal sealed class ManagedFramePresenter : IDisposable
         {
             for (var attempt = 0; attempt < 3; attempt++)
             {
+                if (IsDisposed) break;
+
                 var screen = _screen;
-                if (screen == null || IsDisposed)
+
+                // Bitmap was invalidated by UpdateRenderScaling or initial creation. Query native
+                // for the current framebuffer dims and create a fresh bitmap at the right size
+                // and DPI so the next attempt can copy into it.
+                if (screen == null)
                 {
-                    break;
+                    _present(IntPtr.Zero, 0, 0, 0, out _, out _, out _, out _, out int fbW, out int fbH);
+                    if (fbW <= 0 || fbH <= 0) break;
+                    screen = new WriteableBitmap(new PixelSize(fbW, fbH), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+                    _screen = screen;
+                    _setScreen(screen);
                 }
 
                 PixelSize screenDims = screen.PixelSize;
@@ -147,6 +170,10 @@ internal sealed class ManagedFramePresenter : IDisposable
                 {
                     break;
                 }
+
+                bool recreate = false;
+                int newFbW = 0;
+                int newFbH = 0;
 
                 try
                 {
@@ -166,31 +193,38 @@ internal sealed class ManagedFramePresenter : IDisposable
 
                     if (!ok)
                     {
-                        // No pending, no GDI, or a resize race. Recreate the bitmap when the GDI
-                        // dims diverge from the current bitmap, then retry the present so the
-                        // pending frame (which is preserved across the resize case) lands in the
-                        // correct-sized destination.
                         if (fbW > 0 && fbH > 0 && (fbW != screenDims.Width || fbH != screenDims.Height))
                         {
-                            Interlocked.Exchange(ref _screen, null);
-                            try { screen.Dispose(); } catch { }
-                            var fresh = new WriteableBitmap(new PixelSize(fbW, fbH), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-                            _screen = fresh;
-                            _setScreen(fresh);
-                            continue;
+                            recreate = true;
+                            newFbW = fbW;
+                            newFbH = fbH;
                         }
-                        break;
                     }
-
-                    copyMs = ElapsedMilliseconds(presentStart, presentEnd);
-                    copiedBytes = (long)dw * dh * 4;
-                    presented = true;
-                    break;
+                    else
+                    {
+                        copyMs = ElapsedMilliseconds(presentStart, presentEnd);
+                        copiedBytes = (long)dw * dh * 4;
+                        presented = true;
+                    }
                 }
                 finally
                 {
                     locked.Dispose();
                 }
+
+                if (presented) break;
+
+                if (recreate && !IsDisposed)
+                {
+                    Interlocked.Exchange(ref _screen, null);
+                    try { screen.Dispose(); } catch { }
+                    var fresh = new WriteableBitmap(new PixelSize(newFbW, newFbH), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+                    _screen = fresh;
+                    _setScreen(fresh);
+                    continue;
+                }
+
+                break;
             }
         }
         catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)

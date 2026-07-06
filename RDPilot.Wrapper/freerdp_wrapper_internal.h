@@ -109,6 +109,7 @@ struct rdp_session {
     UINT32 input_mouse_moves_coalesced;
     ULONGLONG last_move_send_tick;
     UINT32 input_move_throttled;
+    UINT32 dpi_scale_percent;
     CRITICAL_SECTION clipboard_lock;
     char* local_clipboard_text;
     bool clipboard_format_pending;

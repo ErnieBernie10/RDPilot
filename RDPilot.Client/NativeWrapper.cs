@@ -149,6 +149,7 @@ public static class NativeWrapper
             [MarshalAs(UnmanagedType.I1)] bool fullWindowDrag,
             int connectionType,
             uint keyboardLayout,
+            uint dpiScalePercent,
             FrameCallback frameCallback,
             ClipboardTextCallback clipboardCallback,
             StatusCallback statusCallback,
@@ -161,7 +162,7 @@ public static class NativeWrapper
     public static extern void rdp_session_free(IntPtr session);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void rdp_session_update_resolution(IntPtr session, int width, int height);
+    public static extern void rdp_session_update_resolution(IntPtr session, int width, int height, uint dpiScalePercent);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void rdp_session_send_mouse_event(IntPtr session, ushort flags, ushort x, ushort y);
