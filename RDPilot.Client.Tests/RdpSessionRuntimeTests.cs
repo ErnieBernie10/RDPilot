@@ -29,7 +29,7 @@ public sealed class RdpSessionRuntimeTests
             });
         runtime.StatusReceived += (code, error) =>
         {
-            status = code == 1 ? RdpSessionStatus.Connected : null;
+            status = code;
             Assert.Null(error);
         };
 
@@ -142,7 +142,7 @@ public sealed class RdpSessionRuntimeTests
         runtime.Dispose();
         release.SetResult(native);
 
-        Assert.Equal(IntPtr.Zero, await start);
+        Assert.Equal("WRAPPER_SESSION_CREATE_FAILED", (await start)?.NativeName);
         Assert.Equal(1, native.FreeCount);
         Assert.False(runtime.HasHandle);
     }
@@ -160,7 +160,7 @@ public sealed class RdpSessionRuntimeTests
                     return new FakeNativeSession(SessionHandle);
                 });
             var request = CreateRequest();
-            var viewModel = new RdpSessionViewModel(request, static (_, _) => { }, static (_, _) => { }, runtime);
+            var viewModel = new RdpSessionViewModel(request, runtime);
             viewModel.Start(request);
             return viewModel;
         });
