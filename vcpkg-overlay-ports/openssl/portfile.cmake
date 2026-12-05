@@ -15,7 +15,7 @@ endif()
 vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL https://github.com/openssl/openssl.git
-    REF 45e844fa2a14ec92d146bd8f5778ac130b6625fb # openssl-3.5.9
+    REF 938b2b47eb2a7c2d12fd0f23aa14b560249883ca # openssl-3.5.10
     PATCHES
         cmake-config.patch
         command-line-length.patch
