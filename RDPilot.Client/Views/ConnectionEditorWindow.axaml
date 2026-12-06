@@ -86,7 +86,16 @@
                             <TextBlock Classes="Caption" Text="Override the defaults from Settings for this connection only." TextWrapping="Wrap"/>
                         </StackPanel>
                     </Expander.Header>
-                    <views:QualitySettingsView DataContext="{Binding QualityEditor}" Margin="0,4"/>
+                    <StackPanel Spacing="14" Margin="0,4">
+                        <TextBlock Classes="FieldLabel" Text="Desktop display mode"/>
+                        <ComboBox ItemsSource="{Binding DisplayModes}" SelectedItem="{Binding DisplayMode}" HorizontalAlignment="Stretch"/>
+                        <TextBlock Classes="Caption" Text="ServerResize: resize the remote desktop, 1:1 pixels. Direct: centered 1:1 pixels. Scale: fixed zoom. Fit: fit the window. Scaling always preserves aspect ratio." TextWrapping="Wrap"/>
+                        <StackPanel IsVisible="{Binding IsScaleMode}">
+                            <TextBlock Classes="FieldLabel" Text="Zoom (%)"/>
+                            <NumericUpDown Value="{Binding DesktopScalePercent}" Minimum="10" Maximum="400" Increment="10"/>
+                        </StackPanel>
+                        <views:QualitySettingsView DataContext="{Binding QualityEditor}"/>
+                    </StackPanel>
                 </Expander>
             </StackPanel>
         </ScrollViewer>

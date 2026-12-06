@@ -125,6 +125,7 @@ internal static class NativeWrapper
         [MarshalAs(UnmanagedType.U1)] public bool Themes;
         [MarshalAs(UnmanagedType.U1)] public bool MenuAnimations;
         [MarshalAs(UnmanagedType.U1)] public bool FullWindowDrag;
+        [MarshalAs(UnmanagedType.U1)] public bool DisableH264;
     }
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]

@@ -38,6 +38,7 @@ internal sealed class RdpViewportPresenter
 
     public void HandleSessionRedrawRequested()
     {
+        _getViewModel()?.SelectedSession?.UpdateViewportSize(_getViewportSize());
         _invalidateViewport();
     }
 
@@ -59,6 +60,7 @@ internal sealed class RdpViewportPresenter
         }
 
         _lastObservedScale = scale;
+        if (!isMinimized) vm.SelectedSession?.UpdateViewportSize(_getViewportSize());
         var hasUsableSize = _viewportResolutionService.TryCompute(
             _getViewportSize(),
             scale,
@@ -253,6 +255,8 @@ internal sealed class RdpViewportPresenter
         return ReferenceEquals(source, rdpImage) || _rdpKeyboardActive;
     }
 
-    private static void SendKey(MainWindowViewModel vm, ushort flags, ushort scancode) =>
+    private static void SendKey(MainWindowViewModel vm, ushort flags, ushort scancode)
+    {
         vm.SelectedSession?.Send(new KeyInput(flags, scancode));
+    }
 }

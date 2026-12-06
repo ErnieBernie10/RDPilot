@@ -42,6 +42,7 @@ internal sealed class NativeRdpSession : INativeRdpSession
         {
             Size = (uint)Marshal.SizeOf<NativeWrapper.RdpSessionConfig>(),
             Host = plan.Host,
+            DisableH264 = plan.DisableH264,
             ConnectHost = plan.ConnectHost,
             Domain = plan.Domain,
             User = plan.Username,

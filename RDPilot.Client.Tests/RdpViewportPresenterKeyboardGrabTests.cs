@@ -22,6 +22,20 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
 {
     private readonly List<IDisposable> _owned = [];
     [Fact]
+    public void ConnectedSession_DoesNotCaptureLocalTextBoxKeys()
+    {
+        var (presenter, keyboardEvents, rdpImage) = CreatePresenter();
+        var textBox = AvaloniaTestEnvironment.RunOnUiThread(() => new Avalonia.Controls.TextBox());
+        Assert.False(presenter.HandleKeyDown(textBox, rdpImage, Key.A));
+        Assert.False(presenter.HandleKeyUp(textBox, rdpImage, Key.A));
+        Assert.Empty(keyboardEvents);
+        Assert.True(presenter.HandleKeyDown(rdpImage, rdpImage, Key.A));
+        presenter.ReleasePressedRdpKeys();
+        keyboardEvents.Clear();
+        Assert.False(presenter.HandleKeyDown(textBox, rdpImage, Key.S));
+        Assert.Empty(keyboardEvents);
+    }
+    [Fact]
     public void HandleGrabbedKey_ForwardsScancodeWithExtendedAndReleaseFlags()
     {
         var (presenter, keyboardEvents, _) = CreatePresenter();
@@ -115,6 +129,8 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
     private (RdpViewportPresenter Presenter, List<(ushort Flags, ushort Code)> KeyboardEvents, object RdpImage) CreatePresenter()
     {
         var context = new SessionTestContext("Grab Test");
+        context.ConnectStatus();
+        AvaloniaTestEnvironment.RunPendingDispatcherJobs();
         _owned.Add(context);
         var session = context.ViewModel;
         var nativeSession = context.Native;
@@ -130,7 +146,7 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
             () => { },
             new ViewportResolutionService(),
             new ViewportResolutionUpdateScheduler(),
-            new PointerInputSender(() => vm.SelectedSession)));
+            new PointerInputSender(() => vm.SelectedSession, () => new Size(200, 200))));
 
         return (presenter, nativeSession.KeyboardEvents, new object());
     }
