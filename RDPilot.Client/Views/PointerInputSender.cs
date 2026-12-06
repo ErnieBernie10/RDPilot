@@ -25,12 +25,6 @@ internal sealed class PointerInputSender
         _minimumInterval = minimumInterval ?? TimeSpan.FromMilliseconds(8);
     }
 
-    // Compatibility overload for callers/tests that do not have a viewport measurement.
-    public PointerInputSender(Func<RdpSessionViewModel?> getTarget, Action<Action>? post = null, TimeSpan? minimumInterval = null)
-        : this(getTarget, static () => new Size(), post, minimumInterval)
-    {
-    }
-
     public void Move(double dipX, double dipY)
     {
         lock (_gate)
@@ -151,12 +145,21 @@ internal sealed class PointerInputSender
         var viewport = _getViewportSize();
         var remoteWidth = target.DisplayWidth;
         var remoteHeight = target.DisplayHeight;
-        var x = viewport.Width > 0 && remoteWidth > 0
-            ? ToDesktopPixel(dipX / viewport.Width * remoteWidth, scaling)
-            : ToDesktopPixel(dipX, scaling);
-        var y = viewport.Height > 0 && remoteHeight > 0
-            ? ToDesktopPixel(dipY / viewport.Height * remoteHeight, scaling)
-            : ToDesktopPixel(dipY, scaling);
+        if (target.FitDesktop && viewport.Width > 0 && viewport.Height > 0 && remoteWidth > 0 && remoteHeight > 0)
+        {
+            var scale = Math.Min(viewport.Width / remoteWidth, viewport.Height / remoteHeight);
+            dipX = (dipX - (viewport.Width - remoteWidth * scale) / 2) / scale;
+            dipY = (dipY - (viewport.Height - remoteHeight * scale) / 2) / scale;
+            dipX = Math.Clamp(dipX, 0, remoteWidth - 1 / scaling);
+            dipY = Math.Clamp(dipY, 0, remoteHeight - 1 / scaling);
+        }
+        else
+        {
+            dipX /= target.DesktopScale;
+            dipY /= target.DesktopScale;
+        }
+        var x = ToDesktopPixel(dipX, scaling);
+        var y = ToDesktopPixel(dipY, scaling);
         target.Send(new PointerInput(flags, x, y));
     }
 

@@ -17,22 +17,28 @@
              locked at connect time. The ScrollViewer stretches to fill this Grid, so the two report
              the same size once the session is up. -->
         <Grid Name="ViewportHost" SizeChanged="OnRdpViewportSizeChanged">
-            <Border Background="{DynamicResource RpCanvasBrush}"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                    IsVisible="{Binding IsViewportLive}">
+            <ScrollViewer Name="RdpScrollViewer"
+                          Background="{DynamicResource RpCanvasBrush}"
+                          HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalContentAlignment="Center"
+                          VerticalContentAlignment="Center"
+                          IsVisible="{Binding IsViewportLive}">
                 <!-- Cursor is driven by the remote session: FreeRDP never draws the pointer into
                      the desktop framebuffer, so the shape arrives out-of-band. Null falls back to
                      the inherited cursor. -->
-                <Image Source="{Binding SelectedSession.Screen}" Stretch="Fill"
+                <Image Source="{Binding SelectedSession.Screen}" Stretch="Uniform"
+                       Width="{Binding SelectedSession.PresentationWidth}"
+                       Height="{Binding SelectedSession.PresentationHeight}"
                        Cursor="{Binding SelectedSession.RemoteCursor}"
-                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
                        PointerMoved="OnPointerMoved"
                        PointerPressed="OnPointerPressed"
                        PointerReleased="OnPointerReleased"
                        PointerWheelChanged="OnPointerWheelChanged"
                        Focusable="True"
                        Name="RdpImage"/>
-            </Border>
+            </ScrollViewer>
 
             <Grid IsVisible="{Binding IsLauncherVisible}"
                   MaxWidth="680"

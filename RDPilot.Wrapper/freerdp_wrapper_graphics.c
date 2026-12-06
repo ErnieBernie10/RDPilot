@@ -1,4 +1,5 @@
 #include "freerdp_wrapper_graphics.h"
+#include <freerdp/config.h>
 
 static BOOL on_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cmd);
 static BOOL on_end_paint(rdpContext* context);
@@ -73,6 +74,7 @@ rendering_mode wrapper_graphics_mode(void)
         !equals_ignore_case(value, "0") && !equals_ignore_case(value, "false"))
     {
         fprintf(stderr, "[RENDER] Unknown RDPILOT_RENDERING_MODE='%s'; using gfx-gdi\n", value);
+        return RENDERING_MODE_GFX_GDI;
     }
     return RENDERING_MODE_CLASSIC_GDI;
 }
@@ -92,11 +94,18 @@ static bool env_bool_value(const char* value, bool default_value)
     return default_value;
 }
 
-static void configure_codec_settings(rdpSettings* settings)
+static void configure_codec_settings(rdpSettings* settings, const char* policy)
 {
-    const char* policy = getenv("RDPILOT_GFX_CODEC_POLICY");
     if (!policy || policy[0] == '\0') policy = "server";
-    if (equals_ignore_case(policy, "server") || equals_ignore_case(policy, "default") || equals_ignore_case(policy, "auto")) return;
+    if (equals_ignore_case(policy, "server") || equals_ignore_case(policy, "default") || equals_ignore_case(policy, "auto"))
+    {
+#if defined(WITH_GFX_H264)
+        freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, TRUE);
+#endif
+        return;
+    }
 
     if (equals_ignore_case(policy, "avc") || equals_ignore_case(policy, "video") || equals_ignore_case(policy, "h264"))
     {
@@ -147,7 +156,8 @@ void wrapper_graphics_configure(rdpSettings* settings, rendering_mode mode)
 {
     freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, wrapper_graphics_uses_pipeline(mode) ? TRUE : FALSE);
     if (!wrapper_graphics_uses_pipeline(mode)) return;
-    configure_codec_settings(settings);
+    const char* policy = getenv("RDPILOT_GFX_CODEC_POLICY");
+    configure_codec_settings(settings, policy);
     bool frame_ack = env_bool_value(getenv("RDPILOT_GFX_FRAME_ACK"), true);
     bool qoe_ack = env_bool_value(getenv("RDPILOT_GFX_QOE_ACK"), false);
     freerdp_settings_set_bool(settings, FreeRDP_GfxSendQoeAck, qoe_ack ? TRUE : FALSE);

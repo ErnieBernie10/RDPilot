@@ -20,6 +20,7 @@ internal sealed class RdpSessionRuntime : IRemoteFileContentSource, IDisposable
     private IntPtr _handle;
     private int _initializing;
     private int _disposeStarted;
+    private int _disconnectRequested;
     private bool _started;
     private readonly string _host;
 
@@ -128,6 +129,7 @@ internal sealed class RdpSessionRuntime : IRemoteFileContentSource, IDisposable
 
     internal Task DisconnectAsync()
     {
+        Interlocked.Exchange(ref _disconnectRequested, 1);
         var session = ActiveSession;
         return session == null ? Task.CompletedTask : Task.Run(session.Disconnect);
     }
@@ -219,6 +221,7 @@ internal sealed class RdpSessionRuntime : IRemoteFileContentSource, IDisposable
         var error = typed is RdpSessionStatus.Failed or RdpSessionStatus.Disconnected
             ? RdpSessionError.Create(errorCode, Marshal.PtrToStringUTF8(errorName), Marshal.PtrToStringUTF8(errorMessage))
             : null;
+        if (Volatile.Read(ref _disconnectRequested) != 0) error = null;
         // The view model posts to the UI thread and rechecks lifetime before applying the payload.
         StatusReceived?.Invoke(typed, error);
     }

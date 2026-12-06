@@ -374,11 +374,16 @@ public sealed class MainWindowViewModelTests
         vm.SelectedSession = oldSession;
         secretStore.SetPassword(originalConnection.Id, "pw", "gw");
 
+        var editedConnection = originalConnection.Clone();
+        editedConnection.DisplayMode = DesktopDisplayMode.Fit;
+        vm.Connections.Add(editedConnection);
+
         await vm.ReconnectSessionCommand.ExecuteAsync(oldSession);
 
         Assert.Single(vm.Sessions);
         Assert.Same(replacement, vm.Sessions[0]);
         Assert.Same(replacement, vm.SelectedSession);
+        Assert.Equal(DesktopDisplayMode.Fit, factory.DisplayMode);
     }
 
     [Fact]
@@ -701,6 +706,7 @@ public sealed class MainWindowViewModelTests
         private readonly Queue<RdpSessionViewModel> _sessions;
 
         public int ColorDepth { get; private set; }
+        public DesktopDisplayMode DisplayMode { get; private set; }
         public bool Compression { get; private set; }
         public bool FontSmoothing { get; private set; }
         public bool BitmapCache { get; private set; }
@@ -718,6 +724,7 @@ public sealed class MainWindowViewModelTests
         public RdpSessionViewModel Create(RdpSessionStartRequest request)
         {
             ColorDepth = request.Quality.ColorDepth;
+            DisplayMode = request.Connection.DisplayMode;
             Compression = request.Quality.Compression;
             FontSmoothing = request.Quality.FontSmoothing;
             BitmapCache = request.Quality.BitmapCache;

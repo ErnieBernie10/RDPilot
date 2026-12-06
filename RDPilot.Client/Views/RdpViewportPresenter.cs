@@ -38,6 +38,7 @@ internal sealed class RdpViewportPresenter
 
     public void HandleSessionRedrawRequested()
     {
+        _getViewModel()?.SelectedSession?.UpdateViewportSize(_getViewportSize());
         _invalidateViewport();
     }
 
@@ -59,6 +60,7 @@ internal sealed class RdpViewportPresenter
         }
 
         _lastObservedScale = scale;
+        if (!isMinimized) vm.SelectedSession?.UpdateViewportSize(_getViewportSize());
         var hasUsableSize = _viewportResolutionService.TryCompute(
             _getViewportSize(),
             scale,
@@ -101,7 +103,6 @@ internal sealed class RdpViewportPresenter
 
     public bool HandleKeyDown(object? source, object rdpImage, Key key)
     {
-        RdpSessionViewModel.Trace($"[RDP-TRACE] KeyDown {key} source={source?.GetType().Name ?? "<null>"}");
         if (!ShouldHandleKeyboardEvent(source, rdpImage))
         {
             return false;
@@ -128,7 +129,6 @@ internal sealed class RdpViewportPresenter
 
     public bool HandleKeyUp(object? source, object rdpImage, Key key)
     {
-        RdpSessionViewModel.Trace($"[RDP-TRACE] KeyUp {key} source={source?.GetType().Name ?? "<null>"}");
         if (!ShouldHandleKeyboardEvent(source, rdpImage))
         {
             return false;
@@ -252,14 +252,11 @@ internal sealed class RdpViewportPresenter
             return false;
         }
 
-        var vm = _getViewModel();
-        return ReferenceEquals(source, rdpImage) || _rdpKeyboardActive ||
-               vm?.SelectedSession?.IsConnected == true;
+        return ReferenceEquals(source, rdpImage) || _rdpKeyboardActive;
     }
 
     private static void SendKey(MainWindowViewModel vm, ushort flags, ushort scancode)
     {
-        RdpSessionViewModel.Trace($"[RDP-TRACE] SendKey flags=0x{flags:X4} scan=0x{scancode:X2} connected={vm.SelectedSession?.IsConnected}");
         vm.SelectedSession?.Send(new KeyInput(flags, scancode));
     }
 }
