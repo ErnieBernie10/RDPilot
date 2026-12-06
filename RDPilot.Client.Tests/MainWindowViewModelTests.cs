@@ -15,6 +15,86 @@ namespace RDPilot.Client.Tests;
 [SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores", Justification = "xUnit test names use underscores for readability.")]
 public sealed class MainWindowViewModelTests
 {
+    [Theory]
+    [InlineData("WRAPPER_H264_DECODE_FAILED", 2, true)]
+    [InlineData("WRAPPER_H264_DECODE_FAILED", 3, true)]
+    [InlineData("FREERDP_ERROR_CONNECT_TRANSPORT_FAILED", 3, false)]
+    [InlineData("FREERDP_ERROR_AUTHENTICATION_FAILED", 2, false)]
+    public async Task DecoderFailure_RetriesOnceWithoutH264(string name, int status, bool retry)
+    {
+        using var env = new TestConfigHome();
+        using var factory = new CodecFallbackSessionFactory();
+        var secrets = new FakeSecretStore();
+        var profile = CreateConnection("Codec fallback");
+        secrets.SetPassword(profile.Id, "pw", "");
+        using var vm = new MainWindowViewModel(new ConnectionStore(secrets), factory);
+        await vm.LoadConnectionsAsync();
+        await AvaloniaTestEnvironment.RunOnUiThreadAsync(async () =>
+        {
+            vm.SelectedConnection = profile;
+            await vm.ConnectCommand.ExecuteAsync(null);
+            factory.Contexts[0].FailStatus(50, name, "Failure", status);
+        });
+        AvaloniaTestEnvironment.RunPendingDispatcherJobs();
+        await AvaloniaTestEnvironment.RunOnUiThreadAsync(async () =>
+        {
+            Assert.Equal(retry ? 2 : 1, factory.Contexts.Count);
+            if (!retry) return;
+            Assert.True(factory.Contexts[1].Request.DisableH264);
+            Assert.Same(factory.Contexts[1].ViewModel, Assert.Single(vm.Sessions));
+            factory.Contexts[1].ConnectStatus();
+            await Task.Yield();
+            Assert.True(factory.Contexts[1].ViewModel.H264Disabled);
+            factory.Contexts[1].FailStatus(50, "WRAPPER_H264_DECODE_FAILED", "Still unavailable", 3);
+        });
+        AvaloniaTestEnvironment.RunPendingDispatcherJobs();
+        Assert.Equal(retry ? 2 : 1, factory.Contexts.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DecoderFallback_CancelOrCloseDuringCredentialReadDoesNotReconnect(bool close)
+    {
+        using var env = new TestConfigHome();
+        using var factory = new CodecFallbackSessionFactory();
+        var secrets = new FakeSecretStore();
+        var profile = CreateConnection("Cancelled fallback");
+        secrets.SetPassword(profile.Id, "pw", "");
+        using var vm = new MainWindowViewModel(new ConnectionStore(secrets), factory);
+        await vm.LoadConnectionsAsync();
+        var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await AvaloniaTestEnvironment.RunOnUiThreadAsync(async () =>
+        {
+            vm.SelectedConnection = profile;
+            await vm.ConnectCommand.ExecuteAsync(null);
+            secrets.PendingRead = pending;
+            factory.Contexts[0].FailStatus(50, "WRAPPER_H264_DECODE_FAILED", "Unavailable", 3);
+            await Task.Yield();
+            if (close) await vm.CloseSessionCommand.ExecuteAsync(factory.Contexts[0].ViewModel);
+            else await factory.Contexts[0].ViewModel.DisconnectAsync();
+            pending.SetResult("pw");
+        });
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        AvaloniaTestEnvironment.RunPendingDispatcherJobs();
+        Assert.Single(factory.Contexts);
+    }
+
+    private sealed class CodecFallbackSessionFactory : IRdpSessionFactory, IDisposable
+    {
+        public List<SessionTestContext> Contexts { get; } = [];
+        public RdpSessionViewModel Create(RdpSessionStartRequest request)
+        {
+            var context = new SessionTestContext(connection: request.Connection, disableH264: request.DisableH264);
+            Contexts.Add(context);
+            return context.ViewModel;
+        }
+        public void Dispose()
+        {
+            foreach (var context in Contexts) context.Dispose();
+        }
+    }
+
     [Fact]
     public async Task ConnectById_SelectsAndConnectsSavedConnection()
     {

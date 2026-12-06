@@ -44,6 +44,7 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
     private int _requestedWidth = 1280;
     private int _requestedHeight = 720;
     private double _renderScaling = 1.0;
+    private readonly System.Collections.Generic.HashSet<RdpSessionViewModel> _codecFallbackPending = [];
 
     public AppUpdateViewModel Updates { get; }
     public ObservableCollection<SavedConnection> Connections { get; } = new();
@@ -373,6 +374,9 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
 
     [RelayCommand(CanExecute = nameof(CanReconnectSession))]
     private async Task ReconnectSessionAsync(RdpSessionViewModel? session)
+        => await ReplaceSessionAsync(session, disableH264: false);
+
+    private async Task ReplaceSessionAsync(RdpSessionViewModel? session, bool disableH264)
     {
         if (session == null) return;
 
@@ -380,7 +384,8 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
         if (!Sessions.Contains(oldSession)) return;
 
         var connection = Connections.FirstOrDefault(c => c.Id == oldSession.Connection.Id) ?? oldSession.Connection;
-        var newSession = await OpenSessionAsync(connection, "Reconnecting");
+        var newSession = await OpenSessionAsync(connection, disableH264 ? "Retrying without H.264" : "Reconnecting", disableH264,
+            () => Sessions.Contains(oldSession) && (!disableH264 || oldSession.LastError?.NativeName == "WRAPPER_H264_DECODE_FAILED"));
         if (newSession == null) return;
         // A close can complete while credentials are being read. Never replace another tab.
         var index = Sessions.IndexOf(oldSession);
@@ -471,7 +476,7 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
         await ConnectAsync();
     }
 
-    private async Task<RdpSessionViewModel?> OpenSessionAsync(SavedConnection connection, string action)
+    private async Task<RdpSessionViewModel?> OpenSessionAsync(SavedConnection connection, string action, bool disableH264 = false, Func<bool>? stillNeeded = null)
     {
         string password;
         string gatewayPassword;
@@ -486,9 +491,10 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
             return null;
         }
 
+        if (stillNeeded != null && !stillNeeded()) return null;
         StatusMessage = $"{action} {connection.Name}...";
         var qualitySettings = RdpQualityDefaults.Resolve(_settings.QualitySettings, connection.QualityOverrides);
-        var request = new RdpSessionStartRequest(connection, password, gatewayPassword, _requestedWidth, _requestedHeight, _renderScaling, qualitySettings);
+        var request = new RdpSessionStartRequest(connection, password, gatewayPassword, _requestedWidth, _requestedHeight, _renderScaling, qualitySettings, disableH264);
         return _sessionFactory.Create(request);
     }
 
@@ -506,12 +512,24 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
 
     private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RdpSessionViewModel.Status) && sender is RdpSessionViewModel failed &&
+            failed.CanReconnect && !failed.H264Disabled &&
+            failed.LastError?.NativeName == "WRAPPER_H264_DECODE_FAILED" && Sessions.Contains(failed) &&
+            _codecFallbackPending.Add(failed))
+            _ = RetryWithoutH264Async(failed);
         if (e.PropertyName is nameof(RdpSessionViewModel.Status) or nameof(RdpSessionViewModel.StatusText) or nameof(RdpSessionViewModel.LastError) or nameof(RdpSessionViewModel.ErrorText) or nameof(RdpSessionViewModel.IsConnected) or nameof(RdpSessionViewModel.CanDisconnect) or nameof(RdpSessionViewModel.CanReconnect) or nameof(RdpSessionViewModel.IsKeyboardGrabbed)
             && ReferenceEquals(sender, SelectedSession))
         {
             UpdateSelectedSessionState();
             UpdateStatusMessageFromSelectedSession();
         }
+    }
+
+    private async Task RetryWithoutH264Async(RdpSessionViewModel session)
+    {
+        try { await ReplaceSessionAsync(session, disableH264: true); }
+        catch (Exception ex) { StatusMessage = $"Unable to retry without H.264: {ex.Message}"; }
+        finally { _codecFallbackPending.Remove(session); }
     }
 
     private void UpdateSelectedSessionState()

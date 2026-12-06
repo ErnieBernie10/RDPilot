@@ -118,8 +118,12 @@ In **Edit connection → Display and performance**, choose a desktop display mod
 Scale and Fit preserve the desktop's aspect ratio. Unused space remains letterboxed.
 Saved display settings apply on the next connection.
 
-Graphics codecs are negotiated automatically. H.264 is advertised only when the FreeRDP build
-has decoder support. `RDPILOT_GFX_CODEC_POLICY` remains available as a diagnostic override.
+Graphics codecs are negotiated automatically. H.264 is advertised only when a software decoder
+can be initialized at runtime. If H.264 decoding fails during a session, RDPilot reconnects once
+without H.264, allowing the server to choose another supported codec. This cannot rescue a
+server that requires H.264 and offers no alternative. The fallback is temporary; it does not
+change the saved profile. `RDPILOT_GFX_CODEC_POLICY` remains a diagnostic override, but cannot
+force unavailable H.264 decoding or override a fallback attempt.
 
 ### Keyboard grab
 

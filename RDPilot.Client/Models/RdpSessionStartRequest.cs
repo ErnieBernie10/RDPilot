@@ -12,7 +12,8 @@ public sealed class RdpSessionStartRequest
         int width,
         int height,
         double renderScaling,
-        RdpEffectiveQualitySettings quality)
+        RdpEffectiveQualitySettings quality,
+        bool disableH264 = false)
     {
         Connection = (connection ?? throw new ArgumentNullException(nameof(connection))).Clone();
         Password = password ?? throw new ArgumentNullException(nameof(password));
@@ -20,6 +21,7 @@ public sealed class RdpSessionStartRequest
         (Width, Height) = RdpSessionOptions.NormalizeResolution(width, height);
         RenderScaling = double.IsFinite(renderScaling) && renderScaling > 0 ? renderScaling : 1.0;
         Quality = quality with { ColorDepth = RdpSessionOptions.NormalizeColorDepth(quality.ColorDepth) };
+        DisableH264 = disableH264;
     }
 
     public SavedConnection Connection { get; }
@@ -29,6 +31,7 @@ public sealed class RdpSessionStartRequest
     public int Height { get; }
     public double RenderScaling { get; }
     public RdpEffectiveQualitySettings Quality { get; }
+    public bool DisableH264 { get; }
 
     internal RdpConnectPlan CreateConnectPlan(RdpConnectEnvironment environment)
     {
@@ -38,6 +41,7 @@ public sealed class RdpSessionStartRequest
         return new RdpConnectPlan
         {
             Host = Connection.Host,
+            DisableH264 = DisableH264,
             ConnectHost = RdpSessionOptions.ResolveDirectConnectHost(Connection.Host, environment),
             Port = RdpSessionOptions.NormalizePort(Connection.Port),
             Domain = Connection.Domain,

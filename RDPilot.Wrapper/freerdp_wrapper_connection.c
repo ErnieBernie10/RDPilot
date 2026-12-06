@@ -2,7 +2,6 @@
 #include "freerdp_wrapper_channels.h"
 #include "freerdp_wrapper_display.h"
 #include "freerdp_wrapper_graphics.h"
-#include <freerdp/config.h>
 
 static void emit_status(rdp_session* session, int status, const connection_error* error)
 {
@@ -147,12 +146,7 @@ static bool setup_instance(rdp_session* session, const rdp_session_config* confi
     freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportMonitorLayoutPdu, FALSE);
-    wrapper_graphics_configure(settings, session->render_mode);
-#if !defined(WITH_GFX_H264)
-    freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE);
-    freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
-    freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
-#endif
+    wrapper_graphics_configure(settings, session->render_mode, config->disable_h264 != 0);
     freerdp_settings_set_uint32(settings, FreeRDP_LargePointerFlag, LARGE_POINTER_FLAG_96x96 | LARGE_POINTER_FLAG_384x384);
     freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE);
@@ -295,6 +289,7 @@ DWORD WINAPI wrapper_connection_thread(LPVOID lpParam) {
         UINT32 input_ms = (UINT32)(GetTickCount64() - phase_start);
         phase_start = GetTickCount64();
         BOOL fdsOk = freerdp_check_event_handles(session->instance->context);
+        if (InterlockedCompareExchange(&session->h264_decode_failed, 0, 0)) break;
         UINT32 check_fds_ms = (UINT32)(GetTickCount64() - phase_start);
         if (!fdsOk)
         {
@@ -311,6 +306,8 @@ DWORD WINAPI wrapper_connection_thread(LPVOID lpParam) {
     }
     connection_error disconnect_error = { 0 };
     capture_last_error(session->instance ? session->instance->context : NULL, &disconnect_error);
+    if (InterlockedCompareExchange(&session->h264_decode_failed, 0, 0))
+        disconnect_error = (connection_error){ ERROR_NOT_SUPPORTED, "WRAPPER_H264_DECODE_FAILED", "The H.264 decoder failed." };
     if (!session->running || disconnect_error.code == FREERDP_ERROR_RPC_INITIATED_DISCONNECT ||
         disconnect_error.code == FREERDP_ERROR_RPC_INITIATED_LOGOFF ||
         disconnect_error.code == FREERDP_ERROR_RPC_INITIATED_DISCONNECT_BY_USER ||

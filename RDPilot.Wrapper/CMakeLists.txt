@@ -106,6 +106,25 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/freerdp_wrapper.pc
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
 )
 
+option(RDPILOT_BUILD_CODEC_TESTS "Build graphics decoder tests" OFF)
+if(RDPILOT_BUILD_CODEC_TESTS)
+    enable_testing()
+    get_target_property(CODEC_TEST_SOURCES freerdp_wrapper SOURCES)
+    list(REMOVE_ITEM CODEC_TEST_SOURCES freerdp_wrapper_graphics.c)
+    get_target_property(CODEC_TEST_LIBRARIES freerdp_wrapper LINK_LIBRARIES)
+    get_target_property(CODEC_TEST_INCLUDES freerdp_wrapper INCLUDE_DIRECTORIES)
+    add_executable(rdpilot_codec_tests tests/graphics_codec_tests.c ${CODEC_TEST_SOURCES})
+    target_compile_definitions(rdpilot_codec_tests PRIVATE FREERDP_WRAPPER_EXPORTS)
+    if(CODEC_TEST_INCLUDES)
+        target_include_directories(rdpilot_codec_tests PRIVATE ${CODEC_TEST_INCLUDES})
+    endif()
+    target_link_libraries(rdpilot_codec_tests PRIVATE ${CODEC_TEST_LIBRARIES})
+    if(MSVC)
+        target_compile_options(rdpilot_codec_tests PRIVATE /W4 /FS)
+    endif()
+    add_test(NAME graphics_codecs COMMAND rdpilot_codec_tests)
+endif()
+
 # End-to-end tests: an in-process FreeRDP test server driven against this wrapper.
 # Needs FreeRDP built with its server library (freerdp-server3); off by default so app builds
 # never depend on it.

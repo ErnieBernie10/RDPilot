@@ -93,6 +93,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
         ArgumentNullException.ThrowIfNull(request);
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         Connection = request.Connection;
+        H264Disabled = request.DisableH264;
         Title = Connection.Name;
         _renderScaling = request.RenderScaling;
         _framePresenter = new ManagedFramePresenter(Title, request.Width, request.Height, screen => Screen = screen, () => RequestRedraw?.Invoke(this, EventArgs.Empty), _runtime.PresentInto, _renderScaling);
@@ -115,6 +116,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
     }
 
     public SavedConnection Connection { get; }
+    internal bool H264Disabled { get; }
     public string Title { get; }
     public string StatusText => Status switch
     {
