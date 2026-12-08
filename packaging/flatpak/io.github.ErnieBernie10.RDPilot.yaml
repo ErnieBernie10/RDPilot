@@ -109,8 +109,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/FreeRDP/FreeRDP.git
-        tag: '3.34.1'
-        commit: fe1886e0d4a32b2570d7546c27cf47fb2b58973a
+        tag: '3.34.2'
+        commit: f7bb5b712d625c4213db35ec2b3d2688cf971ff7
     cleanup:
       - /bin
 
