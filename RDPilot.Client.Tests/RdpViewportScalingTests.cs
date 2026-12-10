@@ -19,6 +19,42 @@ namespace RDPilot.Client.Tests;
 [SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores", Justification = "xUnit test names use underscores for readability.")]
 public sealed class RdpViewportScalingTests
 {
+    [Theory]
+    [InlineData(DesktopDisplayMode.Direct, 1, 200, 100)]
+    [InlineData(DesktopDisplayMode.Direct, 1.5, 200, 100)]
+    [InlineData(DesktopDisplayMode.Scale, 1, 100, 50)]
+    [InlineData(DesktopDisplayMode.Fit, 1, 400, 400)]
+    public void View_UsesCenteredAspectPreservingLayout(DesktopDisplayMode mode, double dpi, double expectedWidth, double expectedHeight)
+    {
+        using var context = new SessionTestContext(scaling: dpi,
+            connection: new SavedConnection { DisplayMode = mode, DesktopScalePercent = 50 });
+        context.ConnectStatus();
+        AvaloniaTestEnvironment.RunPendingDispatcherJobs();
+        AvaloniaTestEnvironment.RunOnUiThread(() =>
+        {
+            var (vm, _) = CreateViewModel();
+            using (vm)
+            {
+                context.ViewModel.Screen = new Avalonia.Media.Imaging.WriteableBitmap(
+                    new PixelSize((int)(200 * dpi), (int)(100 * dpi)), new Vector(96, 96));
+                context.ViewModel.UpdateViewportSize(new Size(400, 400));
+                vm.SelectedSession = context.ViewModel;
+                var view = new RdpViewportView { DataContext = vm };
+                var image = Avalonia.Controls.ControlExtensions.FindControl<Avalonia.Controls.Image>(view, "RdpImage")!;
+                view.Measure(new Size(400, 400));
+                view.Arrange(new Rect(0, 0, 400, 400));
+                context.ViewModel.UpdateResolution(900, 600, dpi);
+                context.ViewModel.UpdateViewportSize(new Size(400, 400));
+                Assert.Equal(expectedWidth, image.Width);
+                Assert.Equal(expectedHeight, image.Height);
+                Assert.Equal(Avalonia.Media.Stretch.Uniform, image.Stretch);
+                Assert.Equal(Avalonia.Layout.HorizontalAlignment.Center, image.HorizontalAlignment);
+                Assert.Equal(Avalonia.Layout.VerticalAlignment.Center, image.VerticalAlignment);
+                view.DataContext = null;
+            }
+        });
+    }
+
     [Fact]
     public async Task ConnectAfterAnUnmeasurableViewport_StillUsesTheHostRenderScaling()
     {
@@ -105,7 +141,7 @@ public sealed class RdpViewportScalingTests
                 post,
                 quietDelay: TimeSpan.FromMilliseconds(10),
                 minimumInterval: TimeSpan.FromMilliseconds(10)),
-            new PointerInputSender(() => vm.SelectedSession));
+            new PointerInputSender(() => vm.SelectedSession, () => viewportSize));
     }
 
     private static (MainWindowViewModel ViewModel, CapturingSessionFactory Factory) CreateViewModel()

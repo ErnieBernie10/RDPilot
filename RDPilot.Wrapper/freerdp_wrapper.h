@@ -89,6 +89,7 @@ typedef struct {
     uint8_t themes;
     uint8_t menu_animations;
     uint8_t full_window_drag;
+    uint8_t disable_h264;
 } rdp_session_config;
 
 FREERDP_WRAPPER_API rdp_session* rdp_session_connect(const rdp_session_config* config,

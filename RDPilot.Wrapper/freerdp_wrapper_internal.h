@@ -130,6 +130,10 @@ struct rdp_session {
     DispClientContext* disp;
     CliprdrClientContext* cliprdr;
     RdpgfxClientContext* gfx;
+    pcRdpgfxSurfaceCommand decode_surface_command;
+    pcRdpgfxUpdateSurfaceArea decode_update_area;
+    bool decode_area_updated;
+    LONG h264_decode_failed;
     HANDLE thread;
     bool running;
     bool winsock_initialized;

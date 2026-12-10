@@ -1,8 +1,61 @@
 #include "freerdp_wrapper_graphics.h"
+#include <freerdp/config.h>
+#include <freerdp/codec/h264.h>
 
 static BOOL on_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cmd);
 static BOOL on_end_paint(rdpContext* context);
 static BOOL on_desktop_resize(rdpContext* context);
+
+bool wrapper_graphics_decoder_available(void)
+{
+#if defined(WITH_GFX_H264)
+    H264_CONTEXT* decoder = h264_context_new(FALSE);
+    if (!decoder) return false;
+    bool available = h264_context_set_option(decoder, H264_CONTEXT_OPTION_HW_ACCEL, FALSE) &&
+                     h264_context_reset(decoder, 64, 64);
+    h264_context_free(decoder);
+    return available;
+#else
+    return false;
+#endif
+}
+
+static UINT on_decode_update_area(RdpgfxClientContext* context, UINT16 surface_id, UINT32 count, const RECTANGLE_16* rects)
+{
+    rdp_session* session = session_from_context(((rdpGdi*)context->custom)->context);
+    session->decode_area_updated = true;
+    return session->decode_update_area ? session->decode_update_area(context, surface_id, count, rects) : CHANNEL_RC_OK;
+}
+
+static UINT on_decode_surface_command(RdpgfxClientContext* context, const RDPGFX_SURFACE_COMMAND* command)
+{
+    rdp_session* session = session_from_context(((rdpGdi*)context->custom)->context);
+    bool h264 = command->codecId == RDPGFX_CODECID_AVC420 || command->codecId == RDPGFX_CODECID_AVC444 ||
+                command->codecId == RDPGFX_CODECID_AVC444v2;
+    if (!h264) return session->decode_surface_command(context, command);
+    session->decode_area_updated = false;
+    session->decode_update_area = context->UpdateSurfaceArea;
+    context->UpdateSurfaceArea = on_decode_update_area;
+    UINT result = session->decode_surface_command(context, command);
+    context->UpdateSurfaceArea = session->decode_update_area;
+    /* FreeRDP returns CHANNEL_RC_OK after dropping an H.264 packet that failed to decode. */
+    if (h264 && ((result == CHANNEL_RC_OK && !session->decode_area_updated && command->extra &&
+                  command->right > command->left && command->bottom > command->top) ||
+                 result == ERROR_NOT_SUPPORTED || result == ERROR_NOT_ENOUGH_MEMORY || result == ERROR_INTERNAL_ERROR))
+    {
+        InterlockedExchange(&session->h264_decode_failed, 1);
+        return ERROR_NOT_SUPPORTED;
+    }
+    return result;
+}
+
+void wrapper_graphics_monitor_decoder(rdp_session* session)
+{
+    RdpgfxClientContext* gfx = session->gfx;
+    if (!gfx || !gfx->SurfaceCommand || gfx->SurfaceCommand == on_decode_surface_command) return;
+    session->decode_surface_command = gfx->SurfaceCommand;
+    gfx->SurfaceCommand = on_decode_surface_command;
+}
 
 static void hook_updates(rdpContext* context)
 {
@@ -46,6 +99,7 @@ static void init_graphics_pipeline(rdpContext* context)
     {
         fprintf(stderr, "Failed to initialize RDPGFX GDI pipeline\n");
     }
+    else wrapper_graphics_monitor_decoder(session);
 }
 
 static bool equals_ignore_case(const char* left, const char* right)
@@ -73,8 +127,9 @@ rendering_mode wrapper_graphics_mode(void)
         !equals_ignore_case(value, "0") && !equals_ignore_case(value, "false"))
     {
         fprintf(stderr, "[RENDER] Unknown RDPILOT_RENDERING_MODE='%s'; using gfx-gdi\n", value);
+        return RENDERING_MODE_GFX_GDI;
     }
-    return RENDERING_MODE_GFX_GDI;
+    return RENDERING_MODE_CLASSIC_GDI;
 }
 
 bool wrapper_graphics_uses_pipeline(rendering_mode mode)
@@ -92,11 +147,18 @@ static bool env_bool_value(const char* value, bool default_value)
     return default_value;
 }
 
-static void configure_codec_settings(rdpSettings* settings)
+static void configure_codec_settings(rdpSettings* settings, const char* policy)
 {
-    const char* policy = getenv("RDPILOT_GFX_CODEC_POLICY");
     if (!policy || policy[0] == '\0') policy = "server";
-    if (equals_ignore_case(policy, "server") || equals_ignore_case(policy, "default") || equals_ignore_case(policy, "auto")) return;
+    if (equals_ignore_case(policy, "server") || equals_ignore_case(policy, "default") || equals_ignore_case(policy, "auto"))
+    {
+#if defined(WITH_GFX_H264)
+        freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, TRUE);
+#endif
+        return;
+    }
 
     if (equals_ignore_case(policy, "avc") || equals_ignore_case(policy, "video") || equals_ignore_case(policy, "h264"))
     {
@@ -143,11 +205,20 @@ static void configure_codec_settings(rdpSettings* settings)
     freerdp_settings_set_bool(settings, FreeRDP_GfxCodecAV1, FALSE);
 }
 
-void wrapper_graphics_configure(rdpSettings* settings, rendering_mode mode)
+void wrapper_graphics_configure(rdpSettings* settings, rendering_mode mode, bool disable_h264)
 {
     freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, wrapper_graphics_uses_pipeline(mode) ? TRUE : FALSE);
     if (!wrapper_graphics_uses_pipeline(mode)) return;
-    configure_codec_settings(settings);
+    const char* policy = getenv("RDPILOT_GFX_CODEC_POLICY");
+    configure_codec_settings(settings, policy);
+    if (disable_h264 || !wrapper_graphics_decoder_available())
+    {
+        freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
+        freerdp_settings_set_uint32(settings, FreeRDP_GfxCapsFilter, 0);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, TRUE);
+    }
     bool frame_ack = env_bool_value(getenv("RDPILOT_GFX_FRAME_ACK"), true);
     bool qoe_ack = env_bool_value(getenv("RDPILOT_GFX_QOE_ACK"), false);
     freerdp_settings_set_bool(settings, FreeRDP_GfxSendQoeAck, qoe_ack ? TRUE : FALSE);
