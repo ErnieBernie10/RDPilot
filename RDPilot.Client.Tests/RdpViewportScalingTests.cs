@@ -56,6 +56,45 @@ public sealed class RdpViewportScalingTests
     }
 
     [Fact]
+    public void SwitchingToFitTab_UpdatesViewportSizeImmediately()
+    {
+        using var first = new SessionTestContext(name: "First", connection: new SavedConnection { DisplayMode = DesktopDisplayMode.ServerResize });
+        using var fit = new SessionTestContext(name: "Fit", connection: new SavedConnection { DisplayMode = DesktopDisplayMode.Fit });
+        first.ConnectStatus();
+        fit.ConnectStatus();
+        AvaloniaTestEnvironment.RunPendingDispatcherJobs();
+
+        AvaloniaTestEnvironment.RunOnUiThread(() =>
+        {
+            var (vm, _) = CreateViewModel();
+            using (vm)
+            {
+                fit.ViewModel.Screen = new Avalonia.Media.Imaging.WriteableBitmap(new PixelSize(200, 100), new Vector(96, 96));
+                vm.SelectedSession = first.ViewModel;
+                var view = new RdpViewportView { DataContext = vm };
+                var window = new Avalonia.Controls.Window { Width = 640, Height = 480, Content = view };
+                try
+                {
+                    window.Show();
+                    window.UpdateLayout();
+                    var viewportHost = Avalonia.Controls.ControlExtensions.FindControl<Avalonia.Controls.Grid>(view, "ViewportHost")!;
+                    Assert.True(viewportHost.Bounds.Width > 0 && viewportHost.Bounds.Height > 0);
+
+                    vm.SelectedSession = fit.ViewModel;
+
+                    Assert.Equal(viewportHost.Bounds.Width, fit.ViewModel.PresentationWidth);
+                    Assert.Equal(viewportHost.Bounds.Height, fit.ViewModel.PresentationHeight);
+                }
+                finally
+                {
+                    view.DataContext = null;
+                    window.Close();
+                }
+            }
+        });
+    }
+
+    [Fact]
     public async Task ConnectAfterAnUnmeasurableViewport_StillUsesTheHostRenderScaling()
     {
         // The viewport is collapsed until a session is live, so this is the state every first

@@ -44,7 +44,7 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
     private int _requestedWidth = 1280;
     private int _requestedHeight = 720;
     private double _renderScaling = 1.0;
-    private readonly System.Collections.Generic.HashSet<RdpSessionViewModel> _codecFallbackPending = [];
+    private readonly HashSet<RdpSessionViewModel> _codecFallbackPending = [];
 
     public AppUpdateViewModel Updates { get; }
     public ObservableCollection<SavedConnection> Connections { get; } = new();
@@ -574,7 +574,9 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
             RdpSessionStatus.Failed => SelectedSession.ErrorText is { Length: > 0 } error
                 ? $"Failed to connect to {SelectedSession.Title}: {error}"
                 : $"Failed to connect to {SelectedSession.Title}.",
-            RdpSessionStatus.Disconnected => $"Disconnected from {SelectedSession.Title}.",
+            RdpSessionStatus.Disconnected => SelectedSession.ErrorText is { Length: > 0 } disconnectError
+                ? $"Disconnected from {SelectedSession.Title}: {disconnectError}"
+                : $"Disconnected from {SelectedSession.Title}.",
             RdpSessionStatus.Disconnecting => $"Disconnecting from {SelectedSession.Title}...",
             _ => StatusMessage
         };

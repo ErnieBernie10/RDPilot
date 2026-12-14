@@ -1,6 +1,7 @@
+using System;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using RDPilot.Client.Models;
-using System.Globalization;
 
 namespace RDPilot.Client.ViewModels;
 
@@ -23,7 +24,7 @@ public partial class ConnectionEditorViewModel : ViewModelBase
     [ObservableProperty] private string _validationMessage = "";
     [ObservableProperty] private DesktopDisplayMode _displayMode;
     [ObservableProperty] private int _desktopScalePercent = 100;
-    public static DesktopDisplayMode[] DisplayModes { get; } = System.Enum.GetValues<DesktopDisplayMode>();
+    public static DesktopDisplayMode[] DisplayModes { get; } = Enum.GetValues<DesktopDisplayMode>();
     public bool IsScaleMode => DisplayMode == DesktopDisplayMode.Scale;
     partial void OnDisplayModeChanged(DesktopDisplayMode value) => OnPropertyChanged(nameof(IsScaleMode));
 
@@ -38,7 +39,7 @@ public partial class ConnectionEditorViewModel : ViewModelBase
         Domain = _original.Domain;
         Username = _original.Username;
         DisplayMode = _original.DisplayMode;
-        DesktopScalePercent = System.Math.Clamp(_original.DesktopScalePercent, 10, 400);
+        DesktopScalePercent = Math.Clamp(_original.DesktopScalePercent, 10, 400);
         GatewayHost = _original.GatewayHost;
         GatewayDomain = _original.GatewayDomain;
         GatewayUsername = _original.GatewayUsername;
@@ -80,7 +81,7 @@ public partial class ConnectionEditorViewModel : ViewModelBase
         connection.Domain = Domain.Trim();
         connection.Username = Username.Trim();
         connection.DisplayMode = DisplayMode;
-        connection.DesktopScalePercent = System.Math.Clamp(DesktopScalePercent, 10, 400);
+        connection.DesktopScalePercent = Math.Clamp(DesktopScalePercent, 10, 400);
         connection.GatewayHost = GatewayHost.Trim();
         connection.GatewayDomain = GatewayDomain.Trim();
         connection.GatewayUsername = GatewayUsername.Trim();

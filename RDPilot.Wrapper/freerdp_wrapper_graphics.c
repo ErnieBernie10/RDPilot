@@ -22,14 +22,18 @@ bool wrapper_graphics_decoder_available(void)
 
 static UINT on_decode_update_area(RdpgfxClientContext* context, UINT16 surface_id, UINT32 count, const RECTANGLE_16* rects)
 {
-    rdp_session* session = session_from_context(((rdpGdi*)context->custom)->context);
+    rdpGdi* gdi = context ? (rdpGdi*)context->custom : NULL;
+    rdp_session* session = (gdi && gdi->context) ? session_from_context(gdi->context) : NULL;
+    if (!session) return CHANNEL_RC_OK;
     session->decode_area_updated = true;
     return session->decode_update_area ? session->decode_update_area(context, surface_id, count, rects) : CHANNEL_RC_OK;
 }
 
 static UINT on_decode_surface_command(RdpgfxClientContext* context, const RDPGFX_SURFACE_COMMAND* command)
 {
-    rdp_session* session = session_from_context(((rdpGdi*)context->custom)->context);
+    rdpGdi* gdi = context ? (rdpGdi*)context->custom : NULL;
+    rdp_session* session = (gdi && gdi->context) ? session_from_context(gdi->context) : NULL;
+    if (!session || !session->decode_surface_command || !command) return ERROR_INTERNAL_ERROR;
     bool h264 = command->codecId == RDPGFX_CODECID_AVC420 || command->codecId == RDPGFX_CODECID_AVC444 ||
                 command->codecId == RDPGFX_CODECID_AVC444v2;
     if (!h264) return session->decode_surface_command(context, command);
@@ -39,9 +43,9 @@ static UINT on_decode_surface_command(RdpgfxClientContext* context, const RDPGFX
     UINT result = session->decode_surface_command(context, command);
     context->UpdateSurfaceArea = session->decode_update_area;
     /* FreeRDP returns CHANNEL_RC_OK after dropping an H.264 packet that failed to decode. */
-    if (h264 && ((result == CHANNEL_RC_OK && !session->decode_area_updated && command->extra &&
-                  command->right > command->left && command->bottom > command->top) ||
-                 result == ERROR_NOT_SUPPORTED || result == ERROR_NOT_ENOUGH_MEMORY || result == ERROR_INTERNAL_ERROR))
+    if ((result == CHANNEL_RC_OK && !session->decode_area_updated && command->extra &&
+         command->right > command->left && command->bottom > command->top) ||
+        result == ERROR_NOT_SUPPORTED || result == ERROR_NOT_ENOUGH_MEMORY || result == ERROR_INTERNAL_ERROR)
     {
         InterlockedExchange(&session->h264_decode_failed, 1);
         return ERROR_NOT_SUPPORTED;
@@ -211,7 +215,10 @@ void wrapper_graphics_configure(rdpSettings* settings, rendering_mode mode, bool
     if (!wrapper_graphics_uses_pipeline(mode)) return;
     const char* policy = getenv("RDPILOT_GFX_CODEC_POLICY");
     configure_codec_settings(settings, policy);
-    if (disable_h264 || !wrapper_graphics_decoder_available())
+    bool h264_requested = freerdp_settings_get_bool(settings, FreeRDP_GfxH264) ||
+                          freerdp_settings_get_bool(settings, FreeRDP_GfxAVC444) ||
+                          freerdp_settings_get_bool(settings, FreeRDP_GfxAVC444v2);
+    if (disable_h264 || (h264_requested && !wrapper_graphics_decoder_available()))
     {
         freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE);
         freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
@@ -254,7 +261,12 @@ void wrapper_graphics_detach(rdpContext* context)
     {
         gdi_graphics_pipeline_uninit(context->gdi, session->gfx);
     }
-    if (session) session->gfx = NULL;
+    if (session)
+    {
+        session->gfx = NULL;
+        session->decode_surface_command = NULL;
+        session->decode_update_area = NULL;
+    }
 }
 
 static BOOL on_end_paint(rdpContext* context)
