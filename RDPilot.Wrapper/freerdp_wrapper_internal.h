@@ -22,6 +22,8 @@
 #include <freerdp/update.h>
 #include <freerdp/utils/gfx.h>
 #include <winpr/clipboard.h>
+#include <winpr/error.h>
+#include <winpr/interlocked.h>
 #include <winpr/sysinfo.h>
 #include <winpr/input.h>
 #include <winpr/stream.h>
