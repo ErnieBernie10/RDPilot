@@ -146,8 +146,8 @@ static bool setup_instance(rdp_session* session, const rdp_session_config* confi
     freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportMonitorLayoutPdu, FALSE);
+    wrapper_graphics_configure(settings, session->render_mode, config->disable_h264 != 0);
     freerdp_settings_set_uint32(settings, FreeRDP_LargePointerFlag, LARGE_POINTER_FLAG_96x96 | LARGE_POINTER_FLAG_384x384);
-    wrapper_graphics_configure(settings, session->render_mode);
     freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE);
     freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask,
@@ -166,6 +166,7 @@ static bool setup_instance(rdp_session* session, const rdp_session_config* confi
     freerdp_settings_set_uint32(settings, FreeRDP_KeyboardType, WINPR_KBD_TYPE_IBM_ENHANCED);
     freerdp_settings_set_uint32(settings, FreeRDP_KeyboardSubType, 0);
     freerdp_settings_set_uint32(settings, FreeRDP_KeyboardFunctionKey, 12);
+    freerdp_settings_set_bool(settings, FreeRDP_UnicodeInput, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_DeviceRedirection, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_CompressionEnabled, config->compression ? TRUE : FALSE);
@@ -288,6 +289,7 @@ DWORD WINAPI wrapper_connection_thread(LPVOID lpParam) {
         UINT32 input_ms = (UINT32)(GetTickCount64() - phase_start);
         phase_start = GetTickCount64();
         BOOL fdsOk = freerdp_check_event_handles(session->instance->context);
+        if (InterlockedCompareExchange(&session->h264_decode_failed, 0, 0)) break;
         UINT32 check_fds_ms = (UINT32)(GetTickCount64() - phase_start);
         if (!fdsOk)
         {
@@ -302,8 +304,18 @@ DWORD WINAPI wrapper_connection_thread(LPVOID lpParam) {
         UINT32 resize_ms = (UINT32)(GetTickCount64() - phase_start);
         log_loop_stats_if_due(session, (UINT32)(GetTickCount64() - loop_start), input_ms, clipboard_ms, check_fds_ms, resize_ms);
     }
+    connection_error disconnect_error = { 0 };
+    capture_last_error(session->instance ? session->instance->context : NULL, &disconnect_error);
+    if (InterlockedCompareExchange(&session->h264_decode_failed, 0, 0))
+        disconnect_error = (connection_error){ ERROR_NOT_SUPPORTED, "WRAPPER_H264_DECODE_FAILED", "The H.264 decoder failed." };
+    if (!session->running || disconnect_error.code == FREERDP_ERROR_RPC_INITIATED_DISCONNECT ||
+        disconnect_error.code == FREERDP_ERROR_RPC_INITIATED_LOGOFF ||
+        disconnect_error.code == FREERDP_ERROR_RPC_INITIATED_DISCONNECT_BY_USER ||
+        disconnect_error.code == FREERDP_ERROR_LOGOFF_BY_USER ||
+        disconnect_error.code == FREERDP_ERROR_CONNECT_CANCELLED)
+        memset(&disconnect_error, 0, sizeof(disconnect_error));
     shutdown_instance(session);
     session->running = false;
-    emit_status(session, 3, NULL);
+    emit_status(session, 3, disconnect_error.code ? &disconnect_error : NULL);
     return 0;
 }

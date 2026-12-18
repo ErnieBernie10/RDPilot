@@ -10,15 +10,17 @@ internal sealed class PointerInputSender
 {
     private readonly object _gate = new();
     private readonly Func<RdpSessionViewModel?> _getTarget;
+    private readonly Func<Size> _getViewportSize;
     private readonly Action<Action> _post;
     private readonly TimeSpan _minimumInterval;
     private Point? _pendingMove;
     private bool _drainScheduled;
     private DateTimeOffset _lastMoveSentAtUtc = DateTimeOffset.MinValue;
 
-    public PointerInputSender(Func<RdpSessionViewModel?> getTarget, Action<Action>? post = null, TimeSpan? minimumInterval = null)
+    public PointerInputSender(Func<RdpSessionViewModel?> getTarget, Func<Size> getViewportSize, Action<Action>? post = null, TimeSpan? minimumInterval = null)
     {
         _getTarget = getTarget ?? throw new ArgumentNullException(nameof(getTarget));
+        _getViewportSize = getViewportSize ?? throw new ArgumentNullException(nameof(getViewportSize));
         _post = post ?? (action => action());
         _minimumInterval = minimumInterval ?? TimeSpan.FromMilliseconds(8);
     }
@@ -140,7 +142,25 @@ internal sealed class PointerInputSender
         }
 
         var scaling = target.RenderScaling;
-        target.Send(new PointerInput(flags, ToDesktopPixel(dipX, scaling), ToDesktopPixel(dipY, scaling)));
+        var viewport = _getViewportSize();
+        var remoteWidth = target.DisplayWidth;
+        var remoteHeight = target.DisplayHeight;
+        if (target.FitDesktop && viewport.Width > 0 && viewport.Height > 0 && remoteWidth > 0 && remoteHeight > 0)
+        {
+            var scale = Math.Min(viewport.Width / remoteWidth, viewport.Height / remoteHeight);
+            dipX = (dipX - (viewport.Width - remoteWidth * scale) / 2) / scale;
+            dipY = (dipY - (viewport.Height - remoteHeight * scale) / 2) / scale;
+            dipX = Math.Clamp(dipX, 0, remoteWidth - 1 / scaling);
+            dipY = Math.Clamp(dipY, 0, remoteHeight - 1 / scaling);
+        }
+        else
+        {
+            dipX /= target.DesktopScale;
+            dipY /= target.DesktopScale;
+        }
+        var x = ToDesktopPixel(dipX, scaling);
+        var y = ToDesktopPixel(dipY, scaling);
+        target.Send(new PointerInput(flags, x, y));
     }
 
     private static ushort ToDesktopPixel(double dip, double scaling) => (ushort)Math.Clamp(dip * scaling, 0, 65535);

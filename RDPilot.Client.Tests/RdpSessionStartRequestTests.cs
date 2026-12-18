@@ -13,6 +13,17 @@ public sealed class RdpSessionStartRequestTests
     private static readonly RdpConnectEnvironment NoLookups =
         new(false, _ => throw new InvalidOperationException("DNS must not be queried."), () => 0);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void H264FallbackFlag_IsPassedToNativePlanWithoutChangingSavedProfile(bool disabled)
+    {
+        var profile = new SavedConnection { Host = "test.example" };
+        var request = new RdpSessionStartRequest(profile, "", "", 800, 600, 1, RdpQualityDefaults.Current, disabled);
+        Assert.Equal(disabled, request.CreateConnectPlan(NoLookups).DisableH264);
+        Assert.DoesNotContain("H264", System.Text.Json.JsonSerializer.Serialize(profile), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void Constructor_ClonesProfileAndNormalizesInitialQualityAndResolution()
     {

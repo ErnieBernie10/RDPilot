@@ -14,6 +14,27 @@ public sealed class RdpSessionRuntimeTests
 {
     private static readonly IntPtr SessionHandle = new(0x4321);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disconnect_OnlyUnexpectedDropsCarryErrors(bool requested)
+    {
+        NativeSessionCallbacks? callbacks = null;
+        RdpSessionError? receivedError = null;
+        using var runtime = new RdpSessionRuntime("test.example", _ => CertificateTrustDecision.Reject,
+            (_, received) =>
+            {
+                callbacks = received;
+                return new FakeNativeSession(SessionHandle);
+            });
+        runtime.Start(CreateRequest());
+        runtime.StatusReceived += (_, error) => receivedError = error;
+        if (requested) await runtime.DisconnectAsync();
+        callbacks!.Status(SessionHandle, 3, 0x2000D, IntPtr.Zero, IntPtr.Zero);
+        if (requested) Assert.Null(receivedError);
+        else Assert.Equal(0x2000Du, receivedError!.NativeCode);
+    }
+
     [Fact]
     public void Start_ReceivesStatusAndCertificateDuringConnectBeforeHandleIsAssigned()
     {

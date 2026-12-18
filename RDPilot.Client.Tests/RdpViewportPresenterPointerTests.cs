@@ -69,7 +69,7 @@ public sealed class RdpViewportPresenterPointerTests : IDisposable
             () => { },
             new ViewportResolutionService(),
             new ViewportResolutionUpdateScheduler(),
-            new PointerInputSender(() => vm.SelectedSession, _posted.Enqueue, TimeSpan.FromSeconds(10))));
+            new PointerInputSender(() => vm.SelectedSession, () => new Size(200, 200), _posted.Enqueue, TimeSpan.FromSeconds(10))));
 
         return (presenter, context.Native.MouseEvents);
     }

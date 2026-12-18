@@ -108,6 +108,23 @@ Every connect opens a new tab, even for a computer that is already open. Switchi
 the other sessions connected; input, resizing and the clipboard only go to the tab you are
 looking at.
 
+In **Edit connection → Display and performance**, choose a desktop display mode:
+
+- **ServerResize** (default): request the viewport's resolution from the server and show 1:1 pixels.
+- **Direct**: keep the remote resolution and show centered 1:1 pixels, with scrollbars when needed.
+- **Scale**: keep the remote resolution and use a fixed zoom from 10% to 400%.
+- **Fit**: keep the remote resolution and scale up or down to fit the viewport.
+
+Scale and Fit preserve the desktop's aspect ratio. Unused space remains letterboxed.
+Saved display settings apply on the next connection.
+
+Graphics codecs are negotiated automatically. H.264 is advertised only when a software decoder
+can be initialized at runtime. If H.264 decoding fails during a session, RDPilot reconnects once
+without H.264, allowing the server to choose another supported codec. This cannot rescue a
+server that requires H.264 and offers no alternative. The fallback is temporary; it does not
+change the saved profile. `RDPILOT_GFX_CODEC_POLICY` remains a diagnostic override, but cannot
+force unavailable H.264 decoding or override a fallback attempt.
+
 ### Keyboard grab
 
 The keyboard button in the session toolbar sends your whole keyboard to the remote desktop, so
