@@ -207,7 +207,7 @@ working Secret Service session for password storage.
 On Arch / CachyOS:
 
 ```sh
-sudo pacman -S dotnet-sdk cmake gcc pkgconf freerdp
+sudo pacman -S dotnet-sdk-10.0 cmake gcc pkgconf freerdp
 ```
 
 ```sh
