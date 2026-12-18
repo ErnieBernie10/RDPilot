@@ -36,4 +36,5 @@ internal sealed class RdpConnectPlan
     public required bool Themes { get; init; }
     public required bool MenuAnimations { get; init; }
     public required bool FullWindowDrag { get; init; }
+    public bool DisableH264 { get; init; }
 }

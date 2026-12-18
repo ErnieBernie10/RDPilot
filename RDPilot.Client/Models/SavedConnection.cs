@@ -14,6 +14,8 @@ public sealed class SavedConnection
     public string GatewayDomain { get; set; } = "";
     public string GatewayUsername { get; set; } = "";
     public RdpQualitySettings? QualityOverrides { get; set; }
+    public DesktopDisplayMode DisplayMode { get; set; }
+    public int DesktopScalePercent { get; set; } = 100;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -31,6 +33,8 @@ public sealed class SavedConnection
             GatewayDomain = GatewayDomain,
             GatewayUsername = GatewayUsername,
             QualityOverrides = QualityOverrides?.Clone(),
+            DisplayMode = DisplayMode,
+            DesktopScalePercent = DesktopScalePercent,
             CreatedAt = CreatedAt,
             UpdatedAt = UpdatedAt
         };

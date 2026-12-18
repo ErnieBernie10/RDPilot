@@ -11,6 +11,25 @@ namespace RDPilot.Client.ViewModels;
 public partial class RdpSessionViewModel : ViewModelBase, IDisposable
 {
     [ObservableProperty] private WriteableBitmap? _screen;
+    private Avalonia.Size _viewportSize;
+    public bool FitDesktop => Connection.DisplayMode == DesktopDisplayMode.Fit;
+    internal double DesktopScale => Connection.DisplayMode == DesktopDisplayMode.Scale
+        ? Math.Clamp(Connection.DesktopScalePercent, 10, 400) / 100.0 : 1;
+    public double PresentationWidth => FitDesktop && _viewportSize.Width > 0 ? _viewportSize.Width : DisplayWidth * DesktopScale;
+    public double PresentationHeight => FitDesktop && _viewportSize.Height > 0 ? _viewportSize.Height : DisplayHeight * DesktopScale;
+
+    internal void UpdateViewportSize(Avalonia.Size size)
+    {
+        if (_viewportSize == size) return;
+        _viewportSize = size;
+        NotifyPresentationSize();
+    }
+
+    private void NotifyPresentationSize()
+    {
+        OnPropertyChanged(nameof(PresentationWidth));
+        OnPropertyChanged(nameof(PresentationHeight));
+    }
 
     public double DisplayWidth
     {
@@ -32,6 +51,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
 
     partial void OnScreenChanged(WriteableBitmap? value)
     {
+        NotifyPresentationSize();
         OnPropertyChanged(nameof(DisplayWidth));
         OnPropertyChanged(nameof(DisplayHeight));
     }
@@ -73,6 +93,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
         ArgumentNullException.ThrowIfNull(request);
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         Connection = request.Connection;
+        H264Disabled = request.DisableH264;
         Title = Connection.Name;
         _renderScaling = request.RenderScaling;
         _framePresenter = new ManagedFramePresenter(Title, request.Width, request.Height, screen => Screen = screen, () => RequestRedraw?.Invoke(this, EventArgs.Empty), _runtime.PresentInto, _renderScaling);
@@ -95,6 +116,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
     }
 
     public SavedConnection Connection { get; }
+    internal bool H264Disabled { get; }
     public string Title { get; }
     public string StatusText => Status switch
     {
@@ -188,9 +210,10 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
             _framePresenter.UpdateRenderScaling(renderScaling);
             OnPropertyChanged(nameof(DisplayWidth));
             OnPropertyChanged(nameof(DisplayHeight));
+            NotifyPresentationSize();
         }
 
-        _runtime.Resize(width, height);
+        if (Connection.DisplayMode == DesktopDisplayMode.ServerResize) _runtime.Resize(width, height);
     }
 
     internal double RenderScaling => _renderScaling;

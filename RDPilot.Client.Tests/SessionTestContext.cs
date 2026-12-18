@@ -12,11 +12,11 @@ internal sealed class SessionTestContext : IDisposable
     internal SessionTestContext(string name = "Test", double scaling = 1,
         Func<RdpCertificatePrompt, CertificateTrustDecision>? decideCertificate = null,
         Action<NativeSessionCallbacks>? duringConnect = null, bool start = true, IntPtr? handle = null,
-        SavedConnection? connection = null)
+        SavedConnection? connection = null, bool disableH264 = false)
     {
         Request = new RdpSessionStartRequest(connection ?? new SavedConnection { Name = name, Host = "test.example", Username = "user" },
             "", "", 200, 200, scaling,
-            new RdpEffectiveQualitySettings(16, false, false, false, false, false, true, true, RdpConnectionType.Wan));
+            new RdpEffectiveQualitySettings(16, false, false, false, false, false, true, true, RdpConnectionType.Wan), disableH264);
         Native = new RecordingNativeSession(handle ?? new IntPtr(0x1234));
         Runtime = new RdpSessionRuntime(Request.Connection.Host, decideCertificate ?? (_ => CertificateTrustDecision.Reject),
             (_, callbacks) =>
@@ -69,11 +69,11 @@ internal sealed class SessionTestContext : IDisposable
 
     internal void DisconnectStatus() => RaiseStatus(3);
 
-    internal void FailStatus(uint code, string name, string message)
+    internal void FailStatus(uint code, string name, string message, int status = 2)
     {
         var namePointer = Marshal.StringToCoTaskMemUTF8(name);
         var messagePointer = Marshal.StringToCoTaskMemUTF8(message);
-        try { RaiseStatus(2, code, namePointer, messagePointer); }
+        try { RaiseStatus(status, code, namePointer, messagePointer); }
         finally { Marshal.FreeCoTaskMem(namePointer); Marshal.FreeCoTaskMem(messagePointer); }
     }
 

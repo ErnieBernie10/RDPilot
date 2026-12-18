@@ -30,7 +30,8 @@ public partial class RdpViewportView : UserControl
             () => RdpImage.InvalidateVisual(),
             new ViewportResolutionService(),
             new ViewportResolutionUpdateScheduler(action => Dispatcher.UIThread.Post(action)),
-            new PointerInputSender(() => (DataContext as MainWindowViewModel)?.SelectedSession, action => Dispatcher.UIThread.Post(action)));
+            new PointerInputSender(() => (DataContext as MainWindowViewModel)?.SelectedSession,
+                () => RdpImage.Bounds.Size, action => Dispatcher.UIThread.Post(action)));
         _clipboard = new ClipboardSync(
             () => TopLevel.GetTopLevel(this)?.Clipboard,
             CreateStorageItemsAsync,
@@ -66,6 +67,7 @@ public partial class RdpViewportView : UserControl
         if (_subscribedViewModel != null)
         {
             _subscribedViewModel.SessionRedrawRequested -= OnSessionRedrawRequested;
+            _subscribedViewModel.SelectedSessionChanged -= OnSelectedSessionChanged;
         }
 
         _subscribedViewModel = DataContext as MainWindowViewModel;
@@ -73,6 +75,7 @@ public partial class RdpViewportView : UserControl
         if (_subscribedViewModel != null)
         {
             _subscribedViewModel.SessionRedrawRequested += OnSessionRedrawRequested;
+            _subscribedViewModel.SelectedSessionChanged += OnSelectedSessionChanged;
             QueueViewportResolutionUpdate();
         }
     }
@@ -139,6 +142,14 @@ public partial class RdpViewportView : UserControl
     private void OnSessionRedrawRequested(object? sender, RdpSessionViewModel e)
     {
         _presenter.HandleSessionRedrawRequested();
+    }
+
+    private void OnSelectedSessionChanged(object? sender, EventArgs e)
+    {
+        if (_hostWindow?.WindowState != WindowState.Minimized)
+        {
+            _subscribedViewModel?.SelectedSession?.UpdateViewportSize(ViewportHost.Bounds.Size);
+        }
     }
 
     private async Task<IStorageItem[]> CreateStorageItemsAsync(string[] filePaths)
@@ -229,6 +240,7 @@ public partial class RdpViewportView : UserControl
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        RdpImage.Focus();
         var pos = e.GetPosition(RdpImage);
         _presenter.HandlePointerPressed(pos.X, pos.Y, e.GetCurrentPoint(RdpImage).Properties);
     }
