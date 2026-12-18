@@ -7,7 +7,7 @@ arch=('x86_64')
 url='https://github.com/ErnieBernie10/RDPilot'
 license=('MIT')
 depends=(
-  'dotnet-runtime'
+  'dotnet-runtime-10.0'
   'freerdp'
   'libsecret'
   'libx11'
@@ -21,7 +21,7 @@ depends=(
 )
 makedepends=(
   'cmake'
-  'dotnet-sdk'
+  'dotnet-sdk-10.0'
   'gcc'
   'pkgconf'
 )
