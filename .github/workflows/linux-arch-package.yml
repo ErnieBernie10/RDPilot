@@ -27,7 +27,7 @@ jobs:
           pacman -S --noconfirm --needed \
             base-devel \
             cmake \
-            dotnet-sdk \
+            dotnet-sdk-10.0 \
             freerdp \
             git \
             libsecret \
