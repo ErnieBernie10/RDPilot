@@ -8,6 +8,28 @@ namespace RDPilot.Client.Tests;
 [SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores", Justification = "xUnit test names use underscores for readability.")]
 public sealed class ConnectionEditorViewModelTests
 {
+    [Theory]
+    [InlineData(DesktopDisplayMode.ServerResize)]
+    [InlineData(DesktopDisplayMode.Direct)]
+    [InlineData(DesktopDisplayMode.Scale)]
+    [InlineData(DesktopDisplayMode.Fit)]
+    public void ScalingSetting_RoundTripsThroughEditorCloneAndJson(DesktopDisplayMode mode)
+    {
+        var editor = new ConnectionEditorViewModel(new SavedConnection
+        {
+            Name = "Display test", Host = "test.example", DisplayMode = mode, DesktopScalePercent = 75
+        });
+        Assert.Equal(mode, editor.DisplayMode);
+        Assert.Equal(mode, editor.BuildResult()!.Connection.Clone().DisplayMode);
+        Assert.Equal(75, editor.DesktopScalePercent);
+        var saved = editor.BuildResult()!.Connection;
+        var json = System.Text.Json.JsonSerializer.Serialize(saved);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<SavedConnection>(json)!;
+        Assert.Equal(mode, restored.DisplayMode);
+        Assert.Equal(75, restored.DesktopScalePercent);
+        Assert.Equal(DesktopDisplayMode.ServerResize, new SavedConnection().DisplayMode);
+    }
+
     [Fact]
     public void NewConnection_DefaultsPortTo3389()
     {

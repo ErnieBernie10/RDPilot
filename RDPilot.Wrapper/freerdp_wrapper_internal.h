@@ -22,6 +22,8 @@
 #include <freerdp/update.h>
 #include <freerdp/utils/gfx.h>
 #include <winpr/clipboard.h>
+#include <winpr/error.h>
+#include <winpr/interlocked.h>
 #include <winpr/sysinfo.h>
 #include <winpr/input.h>
 #include <winpr/stream.h>
@@ -130,6 +132,10 @@ struct rdp_session {
     DispClientContext* disp;
     CliprdrClientContext* cliprdr;
     RdpgfxClientContext* gfx;
+    pcRdpgfxSurfaceCommand decode_surface_command;
+    pcRdpgfxUpdateSurfaceArea decode_update_area;
+    bool decode_area_updated;
+    LONG h264_decode_failed;
     HANDLE thread;
     bool running;
     bool winsock_initialized;
