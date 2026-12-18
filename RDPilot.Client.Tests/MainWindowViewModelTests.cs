@@ -15,6 +15,26 @@ namespace RDPilot.Client.Tests;
 [SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores", Justification = "xUnit test names use underscores for readability.")]
 public sealed class MainWindowViewModelTests
 {
+    [Fact]
+    public void TabSelectionAndMinimization_OnlyResumeTheVisibleSession()
+    {
+        using var first = new SessionTestContext("First");
+        using var second = new SessionTestContext("Second");
+        using var vm = new MainWindowViewModel(new ConnectionStore(new FakeSecretStore()), new QueueSessionFactory([]));
+        AvaloniaTestEnvironment.RunOnUiThread(() =>
+        {
+            vm.SelectedSession = first.ViewModel;
+            vm.SelectedSession = second.ViewModel;
+            vm.SetViewportVisible(false);
+            vm.SelectedSession = first.ViewModel;
+        });
+        Assert.Equal([false], first.Native.OutputStates);
+        Assert.Equal([false], second.Native.OutputStates);
+        AvaloniaTestEnvironment.RunOnUiThread(() => vm.SetViewportVisible(true));
+        Assert.Equal([false, true], first.Native.OutputStates);
+        Assert.Equal([false], second.Native.OutputStates);
+    }
+
     [Theory]
     [InlineData("WRAPPER_H264_DECODE_FAILED", 2, true)]
     [InlineData("WRAPPER_H264_DECODE_FAILED", 3, true)]

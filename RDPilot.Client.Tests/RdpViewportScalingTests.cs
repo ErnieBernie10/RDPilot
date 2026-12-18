@@ -19,6 +19,38 @@ namespace RDPilot.Client.Tests;
 [SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores", Justification = "xUnit test names use underscores for readability.")]
 public sealed class RdpViewportScalingTests
 {
+    [Fact]
+    public void WindowStateChange_PausesAndResumesWithoutResizing()
+    {
+        using var context = new SessionTestContext();
+        context.ConnectStatus();
+        AvaloniaTestEnvironment.RunPendingDispatcherJobs();
+        AvaloniaTestEnvironment.RunOnUiThread(() =>
+        {
+            var (vm, _) = CreateViewModel();
+            using (vm)
+            {
+                vm.SelectedSession = context.ViewModel;
+                var view = new RdpViewportView { DataContext = vm };
+                var window = new Avalonia.Controls.Window { Width = 640, Height = 480, Content = view };
+                try
+                {
+                    window.Show();
+                    window.UpdateLayout();
+                    context.Native.OutputStates.Clear();
+                    window.WindowState = Avalonia.Controls.WindowState.Minimized;
+                    window.WindowState = Avalonia.Controls.WindowState.Normal;
+                    Assert.Equal(new[] { false, true }, context.Native.OutputStates);
+                }
+                finally
+                {
+                    view.DataContext = null;
+                    window.Close();
+                }
+            }
+        });
+    }
+
     [Theory]
     [InlineData(DesktopDisplayMode.Direct, 1, 200, 100)]
     [InlineData(DesktopDisplayMode.Direct, 1.5, 200, 100)]

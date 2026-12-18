@@ -114,6 +114,7 @@ FREERDP_WRAPPER_API void rdp_session_clipboard_set_local_bitmap(rdp_session* ses
 /* Marks the current GDI primary framebuffer for a full copy on the next present. This is used
  * when a suspended UI presenter is recreated after its bitmap was released. */
 FREERDP_WRAPPER_API void rdp_session_request_full_frame(rdp_session* session);
+FREERDP_WRAPPER_API void rdp_session_set_output_enabled(rdp_session* session, bool enabled);
 
 /* Presents the pending desktop frame, copying dirty pixels from the FreeRDP GDI primary
  * framebuffer into the caller-provided destination buffer. Must be called from the UI/present

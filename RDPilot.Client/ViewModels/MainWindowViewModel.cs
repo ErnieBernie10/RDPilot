@@ -44,6 +44,7 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
     private int _requestedWidth = 1280;
     private int _requestedHeight = 720;
     private double _renderScaling = 1.0;
+    private bool _viewportVisible = true;
     private readonly HashSet<RdpSessionViewModel> _codecFallbackPending = [];
 
     public AppUpdateViewModel Updates { get; }
@@ -271,6 +272,14 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
         OnPropertyChanged(nameof(HasNoFilterMatches));
     }
 
+    internal void SetViewportVisible(bool visible)
+    {
+        if (_viewportVisible == visible) return;
+        _viewportVisible = visible;
+        if (visible) SelectedSession?.ResumePresentation();
+        else SelectedSession?.SuspendPresentation();
+    }
+
     partial void OnSelectedSessionChanged(RdpSessionViewModel? oldValue, RdpSessionViewModel? newValue)
     {
         if (oldValue != null)
@@ -280,7 +289,8 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
         }
 
         oldValue?.SuspendPresentation();
-        newValue?.ResumePresentation();
+        if (_viewportVisible) newValue?.ResumePresentation();
+        else newValue?.SuspendPresentation();
         UpdateSelectedSessionState();
         if (newValue != null)
         {

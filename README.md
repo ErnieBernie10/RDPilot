@@ -106,7 +106,9 @@ RDPilot is not on the AUR yet.
 
 Every connect opens a new tab, even for a computer that is already open. Switching tabs keeps
 the other sessions connected; input, resizing and the clipboard only go to the tab you are
-looking at.
+looking at. Hidden tabs and minimized windows pause local presentation and ask the server to
+stop sending video. Showing a session resumes its video without reconnecting. Server-side
+pausing depends on the server honoring RDP output suppression.
 
 In **Edit connection → Display and performance**, choose a desktop display mode:
 

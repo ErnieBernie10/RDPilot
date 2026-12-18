@@ -22,6 +22,7 @@ internal sealed class RdpSessionRuntime : IRemoteFileContentSource, IDisposable
     private int _disposeStarted;
     private int _disconnectRequested;
     private bool _started;
+    private bool _outputEnabled = true;
     private readonly string _host;
 
     internal RdpSessionRuntime(string host, Func<RdpCertificatePrompt, CertificateTrustDecision> decideCertificate,
@@ -70,7 +71,11 @@ internal sealed class RdpSessionRuntime : IRemoteFileContentSource, IDisposable
                 {
                     _session = session;
                     Volatile.Write(ref _handle, session.Handle);
-                    if (session.Handle != IntPtr.Zero) return null;
+                    if (session.Handle != IntPtr.Zero)
+                    {
+                        if (!_outputEnabled) session.SetOutputEnabled(false);
+                        return null;
+                    }
                 }
             }
 
@@ -120,6 +125,16 @@ internal sealed class RdpSessionRuntime : IRemoteFileContentSource, IDisposable
     }
 
     internal void RequestFullFrame() => ActiveSession?.RequestFullFrame();
+
+    internal void SetOutputEnabled(bool enabled)
+    {
+        lock (_lifetimeLock)
+        {
+            if (IsDisposeStarted || _outputEnabled == enabled) return;
+            _outputEnabled = enabled;
+            if (HasHandle) _session?.SetOutputEnabled(enabled);
+        }
+    }
 
     internal FramePresentResult PresentInto(IntPtr dest, int destStride, int destWidth, int destHeight) =>
         ActiveSession?.Present(dest, destStride, destWidth, destHeight) ?? default;
