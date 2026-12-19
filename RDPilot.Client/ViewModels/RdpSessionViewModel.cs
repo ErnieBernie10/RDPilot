@@ -141,6 +141,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
     internal void SuspendPresentation()
     {
         _framePresenter.Suspend();
+        _runtime.SetOutputEnabled(false);
     }
 
     internal void ResumePresentation()
@@ -150,6 +151,7 @@ public partial class RdpSessionViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        _runtime.SetOutputEnabled(true);
         _runtime.RequestFullFrame();
         _framePresenter.Resume();
     }
