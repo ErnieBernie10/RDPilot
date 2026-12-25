@@ -674,6 +674,58 @@ public sealed class MainWindowFullscreenTests
         });
     }
 
+    [Fact]
+    public async Task FullscreenToolbar_StaysWhileMenuIsOpenThenHides()
+    {
+        await AvaloniaTestEnvironment.RunOnUiThreadAsync(async () =>
+        {
+            var window = CreateFullscreenWindowWithRevealedToolbar();
+            try
+            {
+                var toolbar = window.FindControl<Border>("SessionToolbarHost")!;
+                var controller = GetFullscreenController(window);
+                controller.SetMenuOpen(true);
+                toolbar.RaiseEvent(CreatePointerEvent(InputElement.PointerExitedEvent, toolbar));
+
+                await Task.Delay(800);
+                Assert.True(toolbar.IsHitTestVisible);
+
+                // Escape belongs to the menu while it is open.
+                window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+                Assert.Equal(WindowState.FullScreen, window.WindowState);
+
+                // Closing the menu returns focus to its button; that must not pin the toolbar.
+                toolbar.Child!.FindControl<Button>("MoreButton")!.Focus();
+                controller.SetMenuOpen(false);
+                await Task.Delay(800);
+                Assert.False(toolbar.IsHitTestVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Fullscreen_UpdatesButtonAndHidesLayoutToggles()
+    {
+        await RunWithSessionAsync((window, _) =>
+        {
+            var tabs = window.FindControl<Border>("SessionToolbarHost")!.Child!;
+            var button = FindFullscreenToggleButton(window)!;
+            var railItem = tabs.FindControl<MenuItem>("NavigationRailItem")!;
+
+            window.WindowState = WindowState.FullScreen;
+            Assert.Equal("Exit fullscreen", ToolTip.GetTip(button));
+            Assert.False(railItem.IsVisible);
+
+            window.WindowState = WindowState.Normal;
+            Assert.Equal("Enter fullscreen", ToolTip.GetTip(button));
+            Assert.True(railItem.IsVisible);
+        });
+    }
+
     private static async Task RunWithSessionAsync(Action<MainWindow, MainWindowViewModel> test)
     {
         using var env = new TestConfigHome();
@@ -719,6 +771,14 @@ public sealed class MainWindowFullscreenTests
         revealZone.RaiseEvent(CreatePointerEvent(InputElement.PointerEnteredEvent, revealZone));
         Assert.True(window.FindControl<Border>("SessionToolbarHost")!.IsHitTestVisible);
         return window;
+    }
+
+    private static FullscreenWindowController GetFullscreenController(MainWindow window)
+    {
+        var field = typeof(MainWindow).GetField(
+            "_fullscreen",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        return Assert.IsType<FullscreenWindowController>(field?.GetValue(window));
     }
 
     private static DispatcherTimer GetToolbarHideTimer(MainWindow window)

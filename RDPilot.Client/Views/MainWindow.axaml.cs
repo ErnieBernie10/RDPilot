@@ -25,6 +25,7 @@ public partial class MainWindow : Window
 
         _sessionToolbar = new SessionTabsView();
         _sessionToolbar.FullscreenToggleRequested += OnFullscreenToggleRequested;
+        _sessionToolbar.MenuOpenChanged += (_, open) => _fullscreen!.SetMenuOpen(open);
         SessionToolbarHost.Child = _sessionToolbar;
         _fullscreen = new FullscreenWindowController(this, NavigationRail, StatusBar, ShellGrid,
             RootLayout, ContentGrid, SessionToolbarHost, FullscreenRevealZone, RdpViewport);
@@ -179,6 +180,7 @@ public partial class MainWindow : Window
         if (e.Property == WindowStateProperty)
         {
             _fullscreen.Synchronize();
+            _sessionToolbar.SetFullscreen(WindowState == WindowState.FullScreen);
         }
     }
 }

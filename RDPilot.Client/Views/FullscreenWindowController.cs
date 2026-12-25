@@ -26,6 +26,7 @@ internal sealed class FullscreenWindowController : IDisposable
     private WindowState _stateBeforeFullscreen = WindowState.Normal;
     private WindowState _lastNonFullscreenState = WindowState.Normal;
     private bool _isFullscreen;
+    private bool _isMenuOpen;
     private bool _showNavigationRail = true;
     private bool _showStatusBar = true;
 
@@ -82,7 +83,7 @@ internal sealed class FullscreenWindowController : IDisposable
             Toggle();
             e.Handled = true;
         }
-        else if (_window.WindowState == WindowState.FullScreen && e.Key == Key.Escape)
+        else if (_window.WindowState == WindowState.FullScreen && e.Key == Key.Escape && !_isMenuOpen)
         {
             _locallyHandledKeys.Add(e.Key);
             SetFullscreen(false);
@@ -170,6 +171,25 @@ internal sealed class FullscreenWindowController : IDisposable
 
     private void OnToolbarHideTimerTick(object? sender, EventArgs e) => HideToolbar();
 
+    /// <summary>Keeps the toolbar up while a menu opened from it is showing.</summary>
+    internal void SetMenuOpen(bool open)
+    {
+        _isMenuOpen = open;
+        if (open)
+        {
+            ShowToolbar();
+            return;
+        }
+
+        if (!_isFullscreen || _toolbar.IsPointerOver) return;
+        _toolbarHideTimer.Start();
+        // Closing a menu puts focus back on its button, which would pin the toolbar open.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_isFullscreen && !_isMenuOpen && !_toolbar.IsPointerOver && _toolbar.IsKeyboardFocusWithin) _viewport.Focus();
+        });
+    }
+
     private void ShowToolbar()
     {
         if (!_isFullscreen) return;
@@ -186,7 +206,7 @@ internal sealed class FullscreenWindowController : IDisposable
     private void HideToolbar(bool force = false)
     {
         _toolbarHideTimer.Stop();
-        if (_isFullscreen && (force || (!_toolbar.IsPointerOver && !_toolbar.IsKeyboardFocusWithin)))
+        if (_isFullscreen && (force || (!_isMenuOpen && !_toolbar.IsPointerOver && !_toolbar.IsKeyboardFocusWithin)))
         {
             _toolbar.Opacity = 0;
             _toolbar.IsHitTestVisible = false;
