@@ -5,6 +5,7 @@ using Avalonia.Controls.Chrome;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 
 namespace RDPilot.Client.Views;
 
@@ -18,11 +19,19 @@ internal sealed class TitleBarController : IDisposable
     // Tab row (40) plus the content inset above it (2).
     private const double TitleBarHeight = 42;
 
+    private const double DragThreshold = 4;
+
+    // Windows treats a TitleBar element as a real caption (drag, double-click, system menu). On
+    // Wayland Avalonia turns every press on one into a move, so a double-click never arrives.
+    private static readonly bool HasNativeCaption = OperatingSystem.IsWindows();
+
     private readonly Window _window;
     private readonly Grid _rootLayout;
     private readonly Border _toolbar;
     private readonly SessionTabsView _tabs;
     private readonly ControlTheme _noDecorations;
+    private bool _inTitleBar;
+    private PointerPressedEventArgs? _pendingDrag;
 
     internal TitleBarController(Window window, Grid rootLayout, Border toolbar, SessionTabsView tabs, ControlTheme noDecorations)
     {
@@ -33,6 +42,13 @@ internal sealed class TitleBarController : IDisposable
         _noDecorations = noDecorations;
 
         _window.PropertyChanged += OnWindowPropertyChanged;
+        if (!HasNativeCaption)
+        {
+            _toolbar.PointerPressed += OnToolbarPointerPressed;
+            _toolbar.PointerMoved += OnToolbarPointerMoved;
+            _toolbar.PointerReleased += OnToolbarPointerReleased;
+        }
+
         // macOS puts its window buttons on the left, over the rail; keep its native title bar.
         if (!OperatingSystem.IsMacOS())
         {
@@ -60,6 +76,7 @@ internal sealed class TitleBarController : IDisposable
         var extended = _window.IsExtendedIntoWindowDecorations;
         var fullscreen = _window.WindowState == WindowState.FullScreen;
         var inTitleBar = extended && !fullscreen;
+        _inTitleBar = inTitleBar;
 
         // Avalonia reveals its own title bar at the top edge in fullscreen, on top of our toolbar.
         _window.WindowDecorationsTheme = extended && fullscreen ? _noDecorations : null;
@@ -74,9 +91,62 @@ internal sealed class TitleBarController : IDisposable
         else _window.ClearValue(Avalonia.Controls.Primitives.TemplatedControl.BackgroundProperty);
 
         WindowDecorationProperties.SetElementRole(_toolbar,
-            inTitleBar ? WindowDecorationsElementRole.TitleBar : WindowDecorationsElementRole.None);
+            inTitleBar && HasNativeCaption ? WindowDecorationsElementRole.TitleBar : WindowDecorationsElementRole.None);
         _tabs.Classes.Set("InTitleBar", inTitleBar);
     }
 
-    public void Dispose() => _window.PropertyChanged -= OnWindowPropertyChanged;
+    private void OnToolbarPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        _pendingDrag = null;
+        if (!_inTitleBar || !e.GetCurrentPoint(_toolbar).Properties.IsLeftButtonPressed || IsOnControl(e.Source as Visual))
+        {
+            return;
+        }
+
+        if (e.ClickCount == 2)
+        {
+            if (_window.CanMaximize)
+            {
+                _window.WindowState = _window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            }
+        }
+        else
+        {
+            _pendingDrag = e;
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnToolbarPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_pendingDrag is not { } press) return;
+
+        var distance = e.GetPosition(_toolbar) - press.GetPosition(_toolbar);
+        if (Math.Abs(distance.X) < DragThreshold && Math.Abs(distance.Y) < DragThreshold) return;
+
+        _pendingDrag = null;
+        _window.BeginMoveDrag(press);
+    }
+
+    private void OnToolbarPointerReleased(object? sender, PointerReleasedEventArgs e) => _pendingDrag = null;
+
+    /// <summary>Tabs and buttons are marked with the User role; everything else is title bar.</summary>
+    private bool IsOnControl(Visual? visual)
+    {
+        for (; visual != null && visual != _toolbar; visual = visual.GetVisualParent())
+        {
+            if (WindowDecorationProperties.GetElementRole(visual) == WindowDecorationsElementRole.User) return true;
+        }
+
+        return false;
+    }
+
+    public void Dispose()
+    {
+        _window.PropertyChanged -= OnWindowPropertyChanged;
+        _toolbar.PointerPressed -= OnToolbarPointerPressed;
+        _toolbar.PointerMoved -= OnToolbarPointerMoved;
+        _toolbar.PointerReleased -= OnToolbarPointerReleased;
+    }
 }
