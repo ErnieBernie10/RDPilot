@@ -175,6 +175,7 @@
         </Style>
 
         <Style Selector="Button.Compact">
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="14,6"/>
             <Setter Property="MinHeight" Value="32"/>
         </Style>
