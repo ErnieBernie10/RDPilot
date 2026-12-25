@@ -175,6 +175,7 @@
         </Style>
 
         <Style Selector="Button.Compact">
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="14,6"/>
             <Setter Property="MinHeight" Value="32"/>
         </Style>
@@ -195,6 +196,7 @@
             <Setter Property="Background" Value="{DynamicResource RpHoverBrush}"/>
         </Style>
         <Style Selector="Button.RailButton">
+            <Setter Property="WindowDecorationProperties.ElementRole" Value="User"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="Width" Value="36"/>
             <Setter Property="MinWidth" Value="36"/>
@@ -260,6 +262,10 @@
         <Style Selector="Button.KeyboardGrabActive:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource RpAccentBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource RpOnAccentBrush}"/>
+        </Style>
+        <!-- Hit-testable so empty space can drag the window when the tabs are in the title bar. -->
+        <Style Selector="Border.SessionToolbar">
+            <Setter Property="Background" Value="Transparent"/>
         </Style>
         <Style Selector="Border.FullscreenSessionToolbar">
             <Setter Property="Background" Value="{DynamicResource RpChromeBrush}"/>

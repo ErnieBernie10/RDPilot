@@ -20,12 +20,12 @@
                                 <TextBlock Classes="FieldLabel" Text="Name"/>
                                 <TextBox Text="{Binding Name}" AutomationProperties.Name="Name"/>
                             </StackPanel>
-                    <Grid ColumnDefinitions="*,110" ColumnSpacing="12">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel>
                                 <TextBlock Classes="FieldLabel" Text="Host name or IP address"/>
                                 <TextBox Text="{Binding Host}" AutomationProperties.Name="Host name or IP address"/>
                             </StackPanel>
-                        <StackPanel Grid.Column="1">
+                        <StackPanel Grid.Column="1" Width="110">
                             <TextBlock Classes="FieldLabel" Text="Port"/>
                             <TextBox Text="{Binding Port}" AutomationProperties.Name="Port"/>
                         </StackPanel>

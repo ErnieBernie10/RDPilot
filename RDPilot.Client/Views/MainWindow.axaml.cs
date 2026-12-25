@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Styling;
 using RDPilot.Client.Services;
 using RDPilot.Client.ViewModels;
 
@@ -14,6 +15,7 @@ public partial class MainWindow : Window
 {
     private readonly SessionTabsView _sessionToolbar;
     private readonly FullscreenWindowController _fullscreen;
+    private readonly TitleBarController _titleBar;
     private readonly IKeyboardGrab _keyboardGrab = KeyboardGrab.CreateDefault();
     private MainWindowViewModel? _subscribedViewModel;
 
@@ -23,9 +25,12 @@ public partial class MainWindow : Window
 
         _sessionToolbar = new SessionTabsView();
         _sessionToolbar.FullscreenToggleRequested += OnFullscreenToggleRequested;
+        _sessionToolbar.MenuOpenChanged += (_, open) => _fullscreen!.SetMenuOpen(open);
         SessionToolbarHost.Child = _sessionToolbar;
         _fullscreen = new FullscreenWindowController(this, NavigationRail, StatusBar, ShellGrid,
             RootLayout, ContentGrid, SessionToolbarHost, FullscreenRevealZone, RdpViewport);
+        _titleBar = new TitleBarController(this, RootLayout, SessionToolbarHost, _sessionToolbar,
+            (ControlTheme)Resources["NoWindowDecorations"]!);
         AddHandler(InputElement.KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, true);
         AddHandler(InputElement.KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel, true);
         PropertyChanged += OnWindowPropertyChanged;
@@ -38,6 +43,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _fullscreen.Dispose();
+            _titleBar.Dispose();
             PropertyChanged -= OnWindowPropertyChanged;
             Deactivated -= OnWindowDeactivated;
             Activated -= OnWindowActivated;
@@ -67,6 +73,7 @@ public partial class MainWindow : Window
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
         SubscribeViewModel(DataContext as MainWindowViewModel);
+        ApplyBarVisibility();
         PublishKeyboardGrabAvailability();
     }
 
@@ -109,7 +116,14 @@ public partial class MainWindow : Window
         {
             ApplyKeyboardGrabState();
         }
+        else if (e.PropertyName is nameof(MainWindowViewModel.ShowNavigationRail) or nameof(MainWindowViewModel.ShowStatusBar))
+        {
+            ApplyBarVisibility();
+        }
     }
+
+    private void ApplyBarVisibility() =>
+        _fullscreen.SetBarVisibility(_subscribedViewModel?.ShowNavigationRail ?? true, _subscribedViewModel?.ShowStatusBar ?? true);
 
     private void ApplyKeyboardGrabState()
     {
@@ -166,6 +180,7 @@ public partial class MainWindow : Window
         if (e.Property == WindowStateProperty)
         {
             _fullscreen.Synchronize();
+            _sessionToolbar.SetFullscreen(WindowState == WindowState.FullScreen);
         }
     }
 }

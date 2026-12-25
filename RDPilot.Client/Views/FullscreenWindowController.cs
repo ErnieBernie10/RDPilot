@@ -26,6 +26,9 @@ internal sealed class FullscreenWindowController : IDisposable
     private WindowState _stateBeforeFullscreen = WindowState.Normal;
     private WindowState _lastNonFullscreenState = WindowState.Normal;
     private bool _isFullscreen;
+    private bool _isMenuOpen;
+    private bool _showNavigationRail = true;
+    private bool _showStatusBar = true;
 
     internal FullscreenWindowController(Window window, NavigationRailView navigationRail, Border statusBar,
         Grid shellGrid, Grid rootLayout, Grid contentGrid, Border toolbar, Border revealZone, RdpViewportView viewport)
@@ -80,7 +83,7 @@ internal sealed class FullscreenWindowController : IDisposable
             Toggle();
             e.Handled = true;
         }
-        else if (_window.WindowState == WindowState.FullScreen && e.Key == Key.Escape)
+        else if (_window.WindowState == WindowState.FullScreen && e.Key == Key.Escape && !_isMenuOpen)
         {
             _locallyHandledKeys.Add(e.Key);
             SetFullscreen(false);
@@ -121,12 +124,26 @@ internal sealed class FullscreenWindowController : IDisposable
         }
     }
 
+    internal void SetBarVisibility(bool navigationRail, bool statusBar)
+    {
+        _showNavigationRail = navigationRail;
+        _showStatusBar = statusBar;
+        ApplyBarVisibility();
+    }
+
+    private void ApplyBarVisibility()
+    {
+        var rail = _showNavigationRail && !_isFullscreen;
+        var statusBar = _showStatusBar && !_isFullscreen;
+        _navigationRail.IsVisible = rail;
+        _statusBar.IsVisible = statusBar;
+        _shellGrid.ColumnDefinitions[0].Width = rail ? _railWidth : new GridLength(0);
+        _rootLayout.RowDefinitions[1].Height = statusBar ? GridLength.Auto : new GridLength(0);
+    }
+
     private void ApplyLayout()
     {
-        _navigationRail.IsVisible = !_isFullscreen;
-        _statusBar.IsVisible = !_isFullscreen;
-        _shellGrid.ColumnDefinitions[0].Width = _isFullscreen ? new GridLength(0) : _railWidth;
-        _rootLayout.RowDefinitions[1].Height = _isFullscreen ? new GridLength(0) : GridLength.Auto;
+        ApplyBarVisibility();
         // No dead strip above the reveal zone: it must reach the screen's top edge.
         _contentGrid.Margin = _isFullscreen ? new Thickness(0) : ContentMargin;
         Grid.SetRowSpan(_toolbar, _isFullscreen ? 2 : 1);
@@ -154,6 +171,25 @@ internal sealed class FullscreenWindowController : IDisposable
 
     private void OnToolbarHideTimerTick(object? sender, EventArgs e) => HideToolbar();
 
+    /// <summary>Keeps the toolbar up while a menu opened from it is showing.</summary>
+    internal void SetMenuOpen(bool open)
+    {
+        _isMenuOpen = open;
+        if (open)
+        {
+            ShowToolbar();
+            return;
+        }
+
+        if (!_isFullscreen || _toolbar.IsPointerOver) return;
+        _toolbarHideTimer.Start();
+        // Closing a menu puts focus back on its button, which would pin the toolbar open.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_isFullscreen && !_isMenuOpen && !_toolbar.IsPointerOver && _toolbar.IsKeyboardFocusWithin) _viewport.Focus();
+        });
+    }
+
     private void ShowToolbar()
     {
         if (!_isFullscreen) return;
@@ -170,7 +206,7 @@ internal sealed class FullscreenWindowController : IDisposable
     private void HideToolbar(bool force = false)
     {
         _toolbarHideTimer.Stop();
-        if (_isFullscreen && (force || (!_toolbar.IsPointerOver && !_toolbar.IsKeyboardFocusWithin)))
+        if (_isFullscreen && (force || (!_isMenuOpen && !_toolbar.IsPointerOver && !_toolbar.IsKeyboardFocusWithin)))
         {
             _toolbar.Opacity = 0;
             _toolbar.IsHitTestVisible = false;
