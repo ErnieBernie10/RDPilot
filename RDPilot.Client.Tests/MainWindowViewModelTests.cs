@@ -628,6 +628,33 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task BarVisibility_PersistsAndSurvivesSettingsDialogSave()
+    {
+        using var env = new TestConfigHome();
+        var settingsStore = new AppSettingsStore();
+        using var vm = new MainWindowViewModel(new ConnectionStore(new FakeSecretStore()), settingsStore, new QueueSessionFactory([]));
+        await vm.LoadConnectionsAsync();
+        Assert.True(vm.ShowNavigationRail);
+        Assert.True(vm.ShowStatusBar);
+
+        await vm.ToggleNavigationRailCommand.ExecuteAsync(null);
+        await vm.ToggleStatusBarCommand.ExecuteAsync(null);
+
+        // The settings dialog builds its result without these flags.
+        await vm.SaveSettingsAsync(new AppSettings());
+
+        using var restarted = new MainWindowViewModel(new ConnectionStore(new FakeSecretStore()), settingsStore, new QueueSessionFactory([]));
+        await restarted.LoadConnectionsAsync();
+        Assert.False(restarted.ShowNavigationRail);
+        Assert.False(restarted.ShowStatusBar);
+
+        await restarted.ToggleStatusBarCommand.ExecuteAsync(null);
+        var saved = await settingsStore.LoadAsync();
+        Assert.False(saved.ShowNavigationRail);
+        Assert.True(saved.ShowStatusBar);
+    }
+
+    [Fact]
     public async Task ConnectSession_UsesResolvedQualitySettings()
     {
         using var env = new TestConfigHome();
@@ -853,29 +880,6 @@ public sealed class MainWindowViewModelTests
         {
             _values[SecretStore.PasswordKey(connectionId)] = password;
             _values[SecretStore.GatewayPasswordKey(connectionId)] = gatewayPassword;
-        }
-    }
-
-    private sealed class TestConfigHome : IDisposable
-    {
-        private readonly string? _previous;
-        private readonly string _path;
-
-        public TestConfigHome()
-        {
-            _previous = Environment.GetEnvironmentVariable(AppDataPaths.ConfigHomeEnvironmentVariable);
-            _path = Path.Combine("C:\\Temp", "rdp-client-tests", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_path);
-            Environment.SetEnvironmentVariable(AppDataPaths.ConfigHomeEnvironmentVariable, _path);
-        }
-
-        public void Dispose()
-        {
-            Environment.SetEnvironmentVariable(AppDataPaths.ConfigHomeEnvironmentVariable, _previous);
-            if (Directory.Exists(_path))
-            {
-                Directory.Delete(_path, true);
-            }
         }
     }
 }

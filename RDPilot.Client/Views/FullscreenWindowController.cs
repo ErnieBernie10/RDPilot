@@ -26,6 +26,8 @@ internal sealed class FullscreenWindowController : IDisposable
     private WindowState _stateBeforeFullscreen = WindowState.Normal;
     private WindowState _lastNonFullscreenState = WindowState.Normal;
     private bool _isFullscreen;
+    private bool _showNavigationRail = true;
+    private bool _showStatusBar = true;
 
     internal FullscreenWindowController(Window window, NavigationRailView navigationRail, Border statusBar,
         Grid shellGrid, Grid rootLayout, Grid contentGrid, Border toolbar, Border revealZone, RdpViewportView viewport)
@@ -121,12 +123,26 @@ internal sealed class FullscreenWindowController : IDisposable
         }
     }
 
+    internal void SetBarVisibility(bool navigationRail, bool statusBar)
+    {
+        _showNavigationRail = navigationRail;
+        _showStatusBar = statusBar;
+        ApplyBarVisibility();
+    }
+
+    private void ApplyBarVisibility()
+    {
+        var rail = _showNavigationRail && !_isFullscreen;
+        var statusBar = _showStatusBar && !_isFullscreen;
+        _navigationRail.IsVisible = rail;
+        _statusBar.IsVisible = statusBar;
+        _shellGrid.ColumnDefinitions[0].Width = rail ? _railWidth : new GridLength(0);
+        _rootLayout.RowDefinitions[1].Height = statusBar ? GridLength.Auto : new GridLength(0);
+    }
+
     private void ApplyLayout()
     {
-        _navigationRail.IsVisible = !_isFullscreen;
-        _statusBar.IsVisible = !_isFullscreen;
-        _shellGrid.ColumnDefinitions[0].Width = _isFullscreen ? new GridLength(0) : _railWidth;
-        _rootLayout.RowDefinitions[1].Height = _isFullscreen ? new GridLength(0) : GridLength.Auto;
+        ApplyBarVisibility();
         // No dead strip above the reveal zone: it must reach the screen's top edge.
         _contentGrid.Margin = _isFullscreen ? new Thickness(0) : ContentMargin;
         Grid.SetRowSpan(_toolbar, _isFullscreen ? 2 : 1);

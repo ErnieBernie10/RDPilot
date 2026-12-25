@@ -21,12 +21,24 @@
         <vm:MainWindowViewModel/>
     </Design.DataContext>
 
+    <Window.Resources>
+        <!-- Matches TitleBarController.TitleBarHeight so the window buttons fill the bar. -->
+        <x:Double x:Key="CaptionButtonHeight">42</x:Double>
+        <ControlTheme x:Key="NoWindowDecorations" TargetType="WindowDrawnDecorations">
+            <Setter Property="Template">
+                <WindowDrawnDecorationsTemplate>
+                    <WindowDrawnDecorationsContent/>
+                </WindowDrawnDecorationsTemplate>
+            </Setter>
+        </ControlTheme>
+    </Window.Resources>
+
     <Grid x:Name="RootLayout" Background="{DynamicResource RpChromeBrush}" RowDefinitions="*,Auto">
         <Grid x:Name="ShellGrid" ColumnDefinitions="48,*">
             <views:NavigationRailView x:Name="NavigationRail" Grid.Column="0"/>
 
             <Grid x:Name="ContentGrid" Grid.Column="1" RowDefinitions="Auto,*" Margin="2">
-                <Border x:Name="SessionToolbarHost" VerticalAlignment="Top" ZIndex="1">
+                <Border x:Name="SessionToolbarHost" Classes="SessionToolbar" VerticalAlignment="Top" ZIndex="1">
                     <Border.Transitions>
                         <Transitions>
                             <DoubleTransition Property="Opacity" Duration="0:0:0.15"/>
@@ -43,10 +55,12 @@
                 <Border x:Name="OverlayScrim"
                         Grid.RowSpan="2"
                         ZIndex="9"
+                        WindowDecorationProperties.ElementRole="User"
                         Background="{DynamicResource RpScrimBrush}"
                         IsVisible="{Binding IsConnectionsOverlayOpen}"
                         PointerPressed="OnOverlayScrimPressed"/>
-                <views:ShellOverlayHostView Grid.RowSpan="2" IsOpen="{Binding IsConnectionsOverlayOpen}" OverlayWidth="340" ZIndex="10">
+                <views:ShellOverlayHostView Grid.RowSpan="2" IsOpen="{Binding IsConnectionsOverlayOpen}" OverlayWidth="340" ZIndex="10"
+                                            WindowDecorationProperties.ElementRole="User">
                     <views:ShellOverlayHostView.OverlayContent>
                         <views:ConnectionsPanelView/>
                     </views:ShellOverlayHostView.OverlayContent>

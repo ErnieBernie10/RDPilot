@@ -34,6 +34,8 @@ public partial class SessionTabsView : UserControl
         FullscreenToggleRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    private async void OnSettingsClicked(object? sender, RoutedEventArgs e) => await SettingsWindow.EditAsync(this);
+
     private Task<bool> ConfirmCloseSessionAsync(RdpSessionViewModel session)
     {
         return TopLevel.GetTopLevel(this) is Window owner

@@ -5,7 +5,28 @@
              xmlns:views="using:RDPilot.Client.Views"
              x:Class="RDPilot.Client.Views.SessionTabsView"
              x:DataType="vm:MainWindowViewModel">
-    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="6,4,6,4">
+    <UserControl.Styles>
+        <Style Selector="Grid#Layout">
+            <Setter Property="ColumnSpacing" Value="8"/>
+            <Setter Property="Margin" Value="6,4"/>
+        </Style>
+        <!-- Right: room for the window buttons (3 x 45 plus spacing). Spacing: always leave somewhere to drag. -->
+        <Style Selector="views|SessionTabsView.InTitleBar Grid#Layout">
+            <Setter Property="ColumnSpacing" Value="48"/>
+            <Setter Property="Margin" Value="6,4,148,4"/>
+        </Style>
+        <Style Selector="TextBlock#AppTitle">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="views|SessionTabsView.InTitleBar TextBlock#AppTitle">
+            <Setter Property="IsVisible" Value="{Binding IsLauncherVisible}"/>
+        </Style>
+        <Style Selector="TabItem">
+            <Setter Property="WindowDecorationProperties.ElementRole" Value="User"/>
+        </Style>
+    </UserControl.Styles>
+    <Grid x:Name="Layout" ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="AppTitle" Classes="Caption" Text="RDPilot" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
         <TabControl ItemsSource="{Binding Sessions}"
                     Classes="SessionTabs"
                     SelectedItem="{Binding SelectedSession}"
@@ -50,7 +71,7 @@
                 </DataTemplate>
             </TabControl.ContentTemplate>
         </TabControl>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <StackPanel Grid.Column="1" WindowDecorationProperties.ElementRole="User" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center">
             <Button x:Name="SendCtrlAltDelButton"
                     AutomationProperties.Name="Send Ctrl+Alt+Del"
                     Classes="IconButton FullscreenToolbarButton"
@@ -93,6 +114,23 @@
                     Command="{Binding DisconnectSessionCommand}"
                     CommandParameter="{Binding SelectedSession}">
                 <icons:FluentIcon Icon="PlugDisconnected" IconSize="Size16" FontSize="16"/>
+            </Button>
+            <Button x:Name="MoreButton"
+                    AutomationProperties.Name="More"
+                    Classes="IconButton FullscreenToolbarButton"
+                    ToolTip.Tip="More">
+                <icons:FluentIcon Icon="MoreHorizontal" IconSize="Size16" FontSize="16"/>
+                <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="Connections" IsVisible="{Binding HasSelectedSession}" Command="{Binding ToggleConnectionsPanelCommand}"/>
+                        <MenuItem Header="Navigation rail" ToggleType="CheckBox"
+                                  IsChecked="{Binding ShowNavigationRail, Mode=OneWay}" Command="{Binding ToggleNavigationRailCommand}"/>
+                        <MenuItem Header="Status bar" ToggleType="CheckBox"
+                                  IsChecked="{Binding ShowStatusBar, Mode=OneWay}" Command="{Binding ToggleStatusBarCommand}"/>
+                        <Separator/>
+                        <MenuItem Header="Settings" Click="OnSettingsClicked"/>
+                    </MenuFlyout>
+                </Button.Flyout>
             </Button>
         </StackPanel>
     </Grid>

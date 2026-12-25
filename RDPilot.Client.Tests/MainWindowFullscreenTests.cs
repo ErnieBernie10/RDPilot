@@ -2,6 +2,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Chrome;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -635,6 +636,72 @@ public sealed class MainWindowFullscreenTests
                 window.Close();
             }
         });
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task BarVisibility_IsIndependentAndSurvivesFullscreen(bool rail, bool statusBar)
+    {
+        await RunWithSessionAsync((window, viewModel) =>
+        {
+            viewModel.ShowNavigationRail = rail;
+            viewModel.ShowStatusBar = statusBar;
+            AssertBars(window, rail, statusBar);
+            Assert.True(window.FindControl<Border>("SessionToolbarHost")!.IsHitTestVisible);
+
+            window.WindowState = WindowState.FullScreen;
+            AssertBars(window, false, false);
+
+            window.WindowState = WindowState.Normal;
+            AssertBars(window, rail, statusBar);
+        });
+    }
+
+    [Fact]
+    public async Task TitleBar_NotExtended_KeepsTabsInTheirOwnRow()
+    {
+        // The headless platform ignores the hint, like X11 and KDE.
+        await RunWithSessionAsync((window, _) =>
+        {
+            Assert.True(window.ExtendClientAreaToDecorationsHint);
+            Assert.False(window.IsExtendedIntoWindowDecorations);
+
+            var host = window.FindControl<Border>("SessionToolbarHost")!;
+            Assert.DoesNotContain("InTitleBar", host.Child!.Classes);
+            Assert.Equal(WindowDecorationsElementRole.None, WindowDecorationProperties.GetElementRole(host));
+        });
+    }
+
+    private static async Task RunWithSessionAsync(Action<MainWindow, MainWindowViewModel> test)
+    {
+        using var env = new TestConfigHome();
+        var session = SessionTestContext.CreateSession(new SavedConnection { Name = "Session" }, RdpSessionStatus.Disconnected);
+        var viewModel = new MainWindowViewModel();
+        await viewModel.LoadConnectionsAsync();
+        AvaloniaTestEnvironment.RunOnUiThread(() =>
+        {
+            viewModel.Sessions.Add(session);
+            viewModel.SelectedSession = session;
+            var window = new MainWindow { DataContext = viewModel };
+            try
+            {
+                window.Show();
+                test(window, viewModel);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    private static void AssertBars(MainWindow window, bool rail, bool statusBar)
+    {
+        Assert.Equal(rail, window.FindControl<NavigationRailView>("NavigationRail")!.IsVisible);
+        Assert.Equal(statusBar, window.FindControl<Border>("StatusBar")!.IsVisible);
+        Assert.Equal(rail, window.FindControl<Grid>("ShellGrid")!.ColumnDefinitions[0].Width.Value > 0);
     }
 
     private static Button? FindFullscreenToggleButton(MainWindow window)

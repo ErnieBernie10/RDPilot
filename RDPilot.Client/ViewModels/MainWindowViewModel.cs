@@ -34,6 +34,10 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
     [ObservableProperty] private bool _isKeyboardGrabSupported;
     [ObservableProperty] private string _keyboardGrabTooltip = "Keyboard grab is unavailable.";
 
+    /// <summary>Persisted layout choices from the "..." menu. Fullscreen hides both regardless.</summary>
+    [ObservableProperty] private bool _showNavigationRail = true;
+    [ObservableProperty] private bool _showStatusBar = true;
+
     private readonly ConnectionStore _connectionStore;
     private readonly AppSettingsStore _settingsStore;
     private readonly IRdpSessionFactory _sessionFactory;
@@ -123,6 +127,8 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
         try
         {
             _settings = await _settingsStore.LoadAsync();
+            ShowNavigationRail = _settings.ShowNavigationRail;
+            ShowStatusBar = _settings.ShowStatusBar;
             Updates.SetAutomaticChecks(_settings.CheckForUpdatesAutomatically);
             await RefreshConnectionsAsync();
 
@@ -155,6 +161,9 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
         try
         {
             _settings = settings.Clone();
+            // Owned by the "..." menu, not the settings dialog, so the dialog's copy never wins.
+            _settings.ShowNavigationRail = ShowNavigationRail;
+            _settings.ShowStatusBar = ShowStatusBar;
             Updates.SetAutomaticChecks(_settings.CheckForUpdatesAutomatically);
             await _settingsStore.SaveAsync(_settings);
             StatusMessage = "Saved global settings.";
@@ -324,6 +333,34 @@ public partial class MainWindowViewModel : ViewModelBase, ISelectedSessionSource
         }
 
         session.IsKeyboardGrabbed = !session.IsKeyboardGrabbed;
+    }
+
+    [RelayCommand]
+    private Task ToggleNavigationRailAsync()
+    {
+        ShowNavigationRail = !ShowNavigationRail;
+        return SaveLayoutAsync();
+    }
+
+    [RelayCommand]
+    private Task ToggleStatusBarAsync()
+    {
+        ShowStatusBar = !ShowStatusBar;
+        return SaveLayoutAsync();
+    }
+
+    private async Task SaveLayoutAsync()
+    {
+        _settings.ShowNavigationRail = ShowNavigationRail;
+        _settings.ShowStatusBar = ShowStatusBar;
+        try
+        {
+            await _settingsStore.SaveAsync(_settings);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Unable to save layout: {ex.Message}";
+        }
     }
 
     [RelayCommand]
