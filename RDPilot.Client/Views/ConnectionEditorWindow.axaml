@@ -39,7 +39,7 @@
                                 <TextBlock Classes="FieldLabel" Text="User name (optional)"/>
                                 <TextBox Text="{Binding Username}" AutomationProperties.Name="User name"/>
                             </StackPanel>
-                        <StackPanel Grid.Column="1" Width="110">
+                        <StackPanel Grid.Column="1">
                             <TextBlock Classes="FieldLabel" Text="Domain (optional)"/>
                             <TextBox Text="{Binding Domain}" AutomationProperties.Name="Domain"/>
                         </StackPanel>
@@ -67,7 +67,7 @@
                                 <TextBlock Classes="FieldLabel" Text="Gateway user name"/>
                                 <TextBox Text="{Binding GatewayUsername}" AutomationProperties.Name="Gateway user name"/>
                             </StackPanel>
-                            <StackPanel Grid.Column="1" Width="110">
+                            <StackPanel Grid.Column="1">
                                 <TextBlock Classes="FieldLabel" Text="Gateway domain"/>
                                 <TextBox Text="{Binding GatewayDomain}" AutomationProperties.Name="Gateway domain"/>
                             </StackPanel>
