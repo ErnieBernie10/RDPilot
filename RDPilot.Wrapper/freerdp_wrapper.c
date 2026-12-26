@@ -96,6 +96,12 @@ rdp_session* rdp_session_connect(const rdp_session_config* config,
     InitializeCriticalSection(&session->clipboard_lock);
     InitializeCriticalSection(&session->frame_lock);
     InitializeCriticalSection(&session->cursor_lock);
+    session->input_event = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (!session->input_event)
+    {
+        rdp_session_free(session);
+        return NULL;
+    }
 
 #if defined(_WIN32)
     /* Match wfreerdp's registered clipboard format IDs. */
@@ -147,6 +153,7 @@ rdp_session* rdp_session_connect(const rdp_session_config* config,
 void rdp_session_disconnect(rdp_session* session) {
     if (!session) return;
     session->running = false;
+    if (session->input_event) SetEvent(session->input_event);
     if (session->instance && session->instance->context)
     {
         freerdp_abort_connect_context(session->instance->context);
@@ -169,6 +176,7 @@ void rdp_session_free(rdp_session* session) {
     session->certificate_decision_callback = NULL;
     session->cursor_callback = NULL;
     free_cursor_cache(session);
+    if (session->input_event) CloseHandle(session->input_event);
     DeleteCriticalSection(&session->resize_lock);
     DeleteCriticalSection(&session->input_lock);
     DeleteCriticalSection(&session->clipboard_lock);

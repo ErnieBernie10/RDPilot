@@ -145,6 +145,8 @@ static bool setup_instance(rdp_session* session, const rdp_session_config* confi
     freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
+    freerdp_settings_set_bool(settings, FreeRDP_SuppressOutput, TRUE);
+    freerdp_settings_set_bool(settings, FreeRDP_RefreshRect, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_SupportMonitorLayoutPdu, FALSE);
     wrapper_graphics_configure(settings, session->render_mode, config->disable_h264 != 0);
     freerdp_settings_set_uint32(settings, FreeRDP_LargePointerFlag, LARGE_POINTER_FLAG_96x96 | LARGE_POINTER_FLAG_384x384);
@@ -257,12 +259,13 @@ DWORD WINAPI wrapper_connection_thread(LPVOID lpParam) {
         ULONGLONG loop_start = GetTickCount64();
         // Canonical FreeRDP loop: wait on transport/channel events, then check once.
         HANDLE eventHandles[MAXIMUM_WAIT_OBJECTS];
-        DWORD eventCount = freerdp_get_event_handles(session->instance->context, eventHandles, MAXIMUM_WAIT_OBJECTS);
+        DWORD eventCount = freerdp_get_event_handles(session->instance->context, eventHandles, MAXIMUM_WAIT_OBJECTS - 1);
         if (eventCount == 0)
         {
             fprintf(stderr, "freerdp_get_event_handles failed\n");
             break;
         }
+        eventHandles[eventCount++] = session->input_event;
         DWORD waitStatus = WaitForMultipleObjects(eventCount, eventHandles, FALSE, INPUT_LOOP_TIMEOUT_MS);
         if (waitStatus == WAIT_FAILED)
         {
@@ -286,6 +289,7 @@ DWORD WINAPI wrapper_connection_thread(LPVOID lpParam) {
         UINT32 clipboard_ms = (UINT32)(GetTickCount64() - phase_start);
         phase_start = GetTickCount64();
         send_input_batch(session, &input);
+        if (!wrapper_display_process_output_pending(session)) break;
         UINT32 input_ms = (UINT32)(GetTickCount64() - phase_start);
         phase_start = GetTickCount64();
         BOOL fdsOk = freerdp_check_event_handles(session->instance->context);

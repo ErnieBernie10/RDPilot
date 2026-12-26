@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -94,6 +95,7 @@ public partial class RdpViewportView : UserControl
         }
 
         _hostWindow.SizeChanged += OnHostWindowSizeChanged;
+        _hostWindow.PropertyChanged += OnHostWindowPropertyChanged;
         _hostWindow.Closed += OnHostWindowClosed;
         _hostWindow.Deactivated += OnHostWindowDeactivated;
         _hostWindow.Activated += OnHostWindowActivated;
@@ -117,6 +119,7 @@ public partial class RdpViewportView : UserControl
         }
 
         _hostWindow.SizeChanged -= OnHostWindowSizeChanged;
+        _hostWindow.PropertyChanged -= OnHostWindowPropertyChanged;
         _hostWindow.Closed -= OnHostWindowClosed;
         _hostWindow.Deactivated -= OnHostWindowDeactivated;
         _hostWindow.Activated -= OnHostWindowActivated;
@@ -146,6 +149,8 @@ public partial class RdpViewportView : UserControl
 
     private void OnSelectedSessionChanged(object? sender, EventArgs e)
     {
+        _presenter.ReleasePressedRdpKeys();
+        _presenter.ReleaseGrabbedKeys();
         if (_hostWindow?.WindowState != WindowState.Minimized)
         {
             _subscribedViewModel?.SelectedSession?.UpdateViewportSize(ViewportHost.Bounds.Size);
@@ -209,6 +214,11 @@ public partial class RdpViewportView : UserControl
     private void OnHostWindowSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         QueueViewportResolutionUpdate();
+    }
+
+    private void OnHostWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Window.WindowStateProperty) QueueViewportResolutionUpdate();
     }
 
     private void OnHostWindowDeactivated(object? sender, EventArgs e)

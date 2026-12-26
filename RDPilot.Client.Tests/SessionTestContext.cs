@@ -89,6 +89,7 @@ internal sealed class RecordingNativeSession(IntPtr handle) : INativeRdpSession
     internal int DisconnectCount { get; private set; }
     internal int FreeCount { get; private set; }
     internal int FullFrameCount { get; private set; }
+    internal List<bool> OutputStates { get; } = [];
     internal List<(int Width, int Height)> ResolutionUpdates { get; } = [];
     internal List<(ushort Flags, ushort X, ushort Y)> MouseEvents { get; } = [];
     internal List<(ushort Flags, ushort Code)> KeyboardEvents { get; } = [];
@@ -114,6 +115,7 @@ internal sealed class RecordingNativeSession(IntPtr handle) : INativeRdpSession
         return true;
     }
     public void RequestFullFrame() => FullFrameCount++;
+    public void SetOutputEnabled(bool enabled) => OutputStates.Add(enabled);
     public FramePresentResult Present(IntPtr dest, int stride, int width, int height) => default;
     public bool CopyCursorImage(uint cursorId, IntPtr dest, int stride, int width, int height)
     {

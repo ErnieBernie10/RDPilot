@@ -19,6 +19,7 @@ internal interface INativeRdpSession
     void SetLocalClipboardBitmap(byte[] bitmapData, uint width, uint height);
     bool RequestRemoteFileContents(uint generation, uint streamId, uint listIndex, bool sizeOnly, ulong offset, uint size);
     void RequestFullFrame();
+    void SetOutputEnabled(bool enabled);
     FramePresentResult Present(IntPtr dest, int destStride, int destWidth, int destHeight);
     bool CopyCursorImage(uint cursorId, IntPtr dest, int destStride, int destWidth, int destHeight);
 }
@@ -129,6 +130,7 @@ internal sealed class NativeRdpSession : INativeRdpSession
         NativeWrapper.rdp_session_clipboard_request_remote_file_contents(Handle, generation, streamId, listIndex, sizeOnly, offset, size);
 
     public void RequestFullFrame() => NativeWrapper.rdp_session_request_full_frame(Handle);
+    public void SetOutputEnabled(bool enabled) => NativeWrapper.rdp_session_set_output_enabled(Handle, enabled);
 
     public FramePresentResult Present(IntPtr dest, int destStride, int destWidth, int destHeight)
     {

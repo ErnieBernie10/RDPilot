@@ -21,6 +21,24 @@ namespace RDPilot.Client.Tests;
 public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
 {
     private readonly List<IDisposable> _owned = [];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TabSwitch_ReleasesKeysOnTheirOriginalSession(bool grabbed)
+    {
+        MainWindowViewModel? vm = null;
+        var (presenter, firstEvents, image) = CreatePresenter(value => vm = value);
+        var second = new SessionTestContext("Other tab");
+        _owned.Add(second);
+        if (grabbed) presenter.HandleGrabbedKey(0x1e, false, false);
+        else presenter.HandleKeyDown(image, image, Key.A);
+        AvaloniaTestEnvironment.RunOnUiThread(() => vm!.SelectedSession = second.ViewModel);
+        if (grabbed) presenter.ReleaseGrabbedKeys();
+        else presenter.ReleasePressedRdpKeys();
+        Assert.Equal([((ushort)0, (ushort)0x1e), ((ushort)0x8000, (ushort)0x1e)], firstEvents);
+        Assert.Empty(second.Native.KeyboardEvents);
+    }
     [Fact]
     public void ConnectedSession_DoesNotCaptureLocalTextBoxKeys()
     {
@@ -126,7 +144,7 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
         Assert.Empty(keyboardEvents);
     }
 
-    private (RdpViewportPresenter Presenter, List<(ushort Flags, ushort Code)> KeyboardEvents, object RdpImage) CreatePresenter()
+    private (RdpViewportPresenter Presenter, List<(ushort Flags, ushort Code)> KeyboardEvents, object RdpImage) CreatePresenter(Action<MainWindowViewModel>? captureViewModel = null)
     {
         var context = new SessionTestContext("Grab Test");
         context.ConnectStatus();
@@ -148,6 +166,7 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
             new ViewportResolutionUpdateScheduler(),
             new PointerInputSender(() => vm.SelectedSession, () => new Size(200, 200))));
 
+        captureViewModel?.Invoke(vm);
         return (presenter, nativeSession.KeyboardEvents, new object());
     }
 
