@@ -1,7 +1,7 @@
 {
   "name": "rdpilot-native-dependencies",
   "version-string": "0.1.0",
-  "builtin-baseline": "93b43bed9b476f9a4d0b49137cb3f419073f2dfe",
+  "builtin-baseline": "ecb0b9546dcbcf60529e0ecb2f716cbb1c05df90",
   "dependencies": [
     "openssl",
     {
