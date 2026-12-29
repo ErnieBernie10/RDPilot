@@ -154,7 +154,7 @@ public sealed class PointerInputSenderTests
 
         sender.Wheel(1, 2, new Vector(0.5, -1));
 
-        Assert.Equal([((ushort)0x0378, (ushort)1, (ushort)2), ((ushort)0x043C, (ushort)1, (ushort)2)], context.Native.MouseEvents);
+        Assert.Equal([((ushort)0x0388, (ushort)1, (ushort)2), ((ushort)0x043C, (ushort)1, (ushort)2)], context.Native.MouseEvents);
     }
 
     [Fact]
