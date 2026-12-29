@@ -280,7 +280,7 @@ public partial class RdpViewportView : UserControl
 
     private static bool IsLocallyHandledFullscreenKey(KeyEventArgs e)
     {
-        return e.Handled && (e.Key == Key.F11 || e.Key == Key.Escape);
+        return e.Handled && e.Key == Key.F11;
     }
 
 }
