@@ -118,6 +118,20 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
     }
 
     [Fact]
+    public void HandleKeyDown_UsesPhysicalKeyAndReleasesByScancode()
+    {
+        var (presenter, keyboardEvents, rdpImage) = CreatePresenter();
+
+        Assert.True(presenter.HandleKeyDown(rdpImage, rdpImage, Key.Z, PhysicalKey.Y));
+        Assert.Equal(((ushort)0x0000, (ushort)0x15), Assert.Single(keyboardEvents));
+
+        keyboardEvents.Clear();
+        presenter.ReleasePressedRdpKeys();
+
+        Assert.Equal(((ushort)0x8000, (ushort)0x15), Assert.Single(keyboardEvents));
+    }
+
+    [Fact]
     public void HandleGrabbedKey_ZeroScancode_IsIgnored()
     {
         var (presenter, keyboardEvents, _) = CreatePresenter();

@@ -14,7 +14,7 @@ internal sealed class RdpViewportPresenter
     private readonly ViewportResolutionService _viewportResolutionService;
     private readonly ViewportResolutionUpdateScheduler _viewportResolutionUpdateScheduler;
     private readonly PointerInputSender _pointerInput;
-    private readonly HashSet<Key> _pressedRdpKeys = new();
+    private readonly HashSet<ushort> _pressedRdpScancodes = new();
     private readonly HashSet<ushort> _pressedGrabbedScancodes = new();
     private bool _rdpKeyboardActive;
     private bool _keyboardGrabActive;
@@ -101,14 +101,14 @@ internal sealed class RdpViewportPresenter
 
     public void HandlePointerWheelChanged(double x, double y, Vector delta) => _pointerInput.Wheel(x, y, delta);
 
-    public bool HandleKeyDown(object? source, object rdpImage, Key key)
+    public bool HandleKeyDown(object? source, object rdpImage, Key key, PhysicalKey physicalKey = PhysicalKey.None)
     {
         if (!ShouldHandleKeyboardEvent(source, rdpImage))
         {
             return false;
         }
 
-        if (!RdpKeyboardInputMapper.TryMapKey(key, out var scancode))
+        if (!RdpKeyboardInputMapper.TryMapKey(physicalKey, key, out var trackedScancode))
         {
             return false;
         }
@@ -119,22 +119,22 @@ internal sealed class RdpViewportPresenter
             return false;
         }
 
-        ushort flags = RdpKeyboardInputMapper.BuildKeyFlags(scancode, isRelease: false, out scancode);
+        ushort flags = RdpKeyboardInputMapper.BuildKeyFlags(trackedScancode, isRelease: false, out var scancode);
 
         _rdpKeyboardActive = true;
-        _pressedRdpKeys.Add(key);
+        _pressedRdpScancodes.Add(trackedScancode);
         SendKey(vm, flags, scancode);
         return true;
     }
 
-    public bool HandleKeyUp(object? source, object rdpImage, Key key)
+    public bool HandleKeyUp(object? source, object rdpImage, Key key, PhysicalKey physicalKey = PhysicalKey.None)
     {
         if (!ShouldHandleKeyboardEvent(source, rdpImage))
         {
             return false;
         }
 
-        if (!RdpKeyboardInputMapper.TryMapKey(key, out var scancode))
+        if (!RdpKeyboardInputMapper.TryMapKey(physicalKey, key, out var trackedScancode))
         {
             return false;
         }
@@ -145,11 +145,11 @@ internal sealed class RdpViewportPresenter
             return false;
         }
 
-        ushort flags = RdpKeyboardInputMapper.BuildKeyFlags(scancode, isRelease: true, out scancode);
+        ushort flags = RdpKeyboardInputMapper.BuildKeyFlags(trackedScancode, isRelease: true, out var scancode);
 
         SendKey(vm, flags, scancode);
-        _pressedRdpKeys.Remove(key);
-        _rdpKeyboardActive = _pressedRdpKeys.Count > 0;
+        _pressedRdpScancodes.Remove(trackedScancode);
+        _rdpKeyboardActive = _pressedRdpScancodes.Count > 0;
         return true;
     }
 
@@ -157,25 +157,20 @@ internal sealed class RdpViewportPresenter
     {
         _pointerInput.Cancel();
         var vm = _getViewModel();
-        if (_pressedRdpKeys.Count == 0 || vm == null)
+        if (_pressedRdpScancodes.Count == 0 || vm == null)
         {
-            _pressedRdpKeys.Clear();
+            _pressedRdpScancodes.Clear();
             _rdpKeyboardActive = false;
             return;
         }
 
-        foreach (var key in _pressedRdpKeys)
+        foreach (var trackedScancode in _pressedRdpScancodes)
         {
-            if (!RdpKeyboardInputMapper.TryMapKey(key, out var scancode))
-            {
-                continue;
-            }
-
-            var flags = RdpKeyboardInputMapper.BuildKeyFlags(scancode, isRelease: true, out scancode);
+            var flags = RdpKeyboardInputMapper.BuildKeyFlags(trackedScancode, isRelease: true, out var scancode);
             SendKey(vm, flags, scancode);
         }
 
-        _pressedRdpKeys.Clear();
+        _pressedRdpScancodes.Clear();
         _rdpKeyboardActive = false;
     }
 
