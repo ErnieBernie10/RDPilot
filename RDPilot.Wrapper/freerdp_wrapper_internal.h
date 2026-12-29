@@ -146,6 +146,10 @@ struct rdp_session {
     UINT32 last_sent_height;
     CRITICAL_SECTION resize_lock;
     bool resize_pending;
+    bool output_state_pending;
+    bool output_received_frame;
+    bool output_suppressed_requested;
+    bool output_suppressed_sent;
     UINT32 target_width;
     UINT32 target_height;
     ULONGLONG perf_last_log_tick;
@@ -166,6 +170,7 @@ struct rdp_session {
     input_event input_queue[INPUT_QUEUE_CAPACITY];
     UINT32 input_queue_count;
     UINT32 input_dropped;
+    HANDLE input_event;
     /* Both pre-normalized by C#: desktop_scale_percent is the true desktop scale (100-500),
      * device_scale_percent is one of 100/140/180. See RdpSessionOptions. */
     UINT32 desktop_scale_percent;

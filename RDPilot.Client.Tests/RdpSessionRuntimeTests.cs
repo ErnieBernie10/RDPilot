@@ -258,6 +258,7 @@ public sealed class RdpSessionRuntimeTests
         public void SetLocalClipboardBitmap(byte[] data, uint width, uint height) { }
         public bool RequestRemoteFileContents(uint generation, uint streamId, uint listIndex, bool sizeOnly, ulong offset, uint size) => false;
         public void RequestFullFrame() { }
+        public void SetOutputEnabled(bool enabled) { }
         public FramePresentResult Present(IntPtr dest, int destStride, int destWidth, int destHeight) => default;
         public bool CopyCursorImage(uint cursorId, IntPtr dest, int stride, int width, int height) => false;
     }

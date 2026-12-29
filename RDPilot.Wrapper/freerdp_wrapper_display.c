@@ -68,9 +68,63 @@ void wrapper_display_configure(rdp_session* session, rdpSettings* settings, UINT
     free(monitors);
 }
 
+void rdp_session_set_output_enabled(rdp_session* session, bool enabled)
+{
+    if (!session) return;
+    EnterCriticalSection(&session->resize_lock);
+    session->output_suppressed_requested = !enabled;
+    session->output_state_pending = true;
+    LeaveCriticalSection(&session->resize_lock);
+}
+
+bool wrapper_display_process_output_pending(rdp_session* session)
+{
+    if (!session || !session->instance || !session->instance->context) return true;
+    EnterCriticalSection(&session->resize_lock);
+    bool pending = session->output_state_pending;
+    bool suppressed = session->output_suppressed_requested;
+    session->output_state_pending = false;
+    LeaveCriticalSection(&session->resize_lock);
+    if (!pending || suppressed == session->output_suppressed_sent) return true;
+
+    // xrdp cannot forward suppression to its backend before the first desktop frame.
+    if (suppressed && !session->output_received_frame)
+    {
+        EnterCriticalSection(&session->resize_lock);
+        session->output_state_pending = true;
+        LeaveCriticalSection(&session->resize_lock);
+        return true;
+    }
+
+    rdpContext* context = session->instance->context;
+    rdpUpdate* update = context->update;
+    if (!update || !update->SuppressOutput) return true;
+    UINT32 width = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth);
+    UINT32 height = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopHeight);
+    if (context->gdi && context->gdi->width > 0 && context->gdi->height > 0)
+    {
+        width = (UINT32)context->gdi->width;
+        height = (UINT32)context->gdi->height;
+    }
+    if (!suppressed && (width == 0 || height == 0))
+    {
+        EnterCriticalSection(&session->resize_lock);
+        session->output_state_pending = true;
+        LeaveCriticalSection(&session->resize_lock);
+        return true;
+    }
+    RECTANGLE_16 area = { 0, 0, width ? (UINT16)(width - 1) : 0, height ? (UINT16)(height - 1) : 0 };
+    if (!update->SuppressOutput(context, suppressed ? 0 : 1, suppressed ? NULL : &area)) return false;
+    session->output_suppressed_sent = suppressed;
+    if (!suppressed && update->RefreshRect && !update->RefreshRect(context, 1, &area)) return false;
+    return true;
+}
+
 bool wrapper_display_process_pending(rdp_session* session)
 {
-    if (!session || !session->instance || !session->instance->context || !session->disp || !session->disp_ready) return true;
+    if (!session || !session->instance || !session->instance->context) return true;
+    if (!wrapper_display_process_output_pending(session)) return false;
+    if (!session->disp || !session->disp_ready) return true;
     UINT32 width = 0;
     UINT32 height = 0;
     EnterCriticalSection(&session->resize_lock);

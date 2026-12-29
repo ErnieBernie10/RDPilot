@@ -13,6 +13,7 @@ void queue_input_event(rdp_session* session, input_event event)
     {
         session->input_dropped++;
     }
+    if (session->input_event) SetEvent(session->input_event);
     LeaveCriticalSection(&session->input_lock);
 }
 
@@ -28,6 +29,7 @@ void take_pending_input(rdp_session* session, input_batch* batch)
         batch->events[batch->count++] = session->input_queue[i];
     }
     session->input_queue_count = 0;
+    if (session->input_event) ResetEvent(session->input_event);
 
     batch->dropped = session->input_dropped;
     session->input_dropped = 0;

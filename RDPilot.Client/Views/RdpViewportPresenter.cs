@@ -18,6 +18,8 @@ internal sealed class RdpViewportPresenter
     private readonly HashSet<ushort> _pressedGrabbedScancodes = new();
     private bool _rdpKeyboardActive;
     private bool _keyboardGrabActive;
+    private RdpSessionViewModel? _rdpKeyboardSession;
+    private RdpSessionViewModel? _grabbedKeyboardSession;
     private double _lastObservedScale = 1.0;
 
     public RdpViewportPresenter(
@@ -60,6 +62,7 @@ internal sealed class RdpViewportPresenter
         }
 
         _lastObservedScale = scale;
+        vm.SetViewportVisible(!isMinimized);
         if (!isMinimized) vm.SelectedSession?.UpdateViewportSize(_getViewportSize());
         var hasUsableSize = _viewportResolutionService.TryCompute(
             _getViewportSize(),
@@ -121,9 +124,11 @@ internal sealed class RdpViewportPresenter
 
         ushort flags = RdpKeyboardInputMapper.BuildKeyFlags(scancode, isRelease: false, out scancode);
 
+        if (_rdpKeyboardSession != vm.SelectedSession) ReleasePressedRdpKeys();
+        _rdpKeyboardSession = vm.SelectedSession;
         _rdpKeyboardActive = true;
         _pressedRdpKeys.Add(key);
-        SendKey(vm, flags, scancode);
+        _rdpKeyboardSession?.Send(new KeyInput(flags, scancode));
         return true;
     }
 
@@ -147,20 +152,22 @@ internal sealed class RdpViewportPresenter
 
         ushort flags = RdpKeyboardInputMapper.BuildKeyFlags(scancode, isRelease: true, out scancode);
 
-        SendKey(vm, flags, scancode);
+        (_rdpKeyboardSession ?? vm.SelectedSession)?.Send(new KeyInput(flags, scancode));
         _pressedRdpKeys.Remove(key);
         _rdpKeyboardActive = _pressedRdpKeys.Count > 0;
+        if (!_rdpKeyboardActive) _rdpKeyboardSession = null;
         return true;
     }
 
     public void ReleasePressedRdpKeys()
     {
         _pointerInput.Cancel();
-        var vm = _getViewModel();
-        if (_pressedRdpKeys.Count == 0 || vm == null)
+        var session = _rdpKeyboardSession;
+        if (_pressedRdpKeys.Count == 0 || session == null)
         {
             _pressedRdpKeys.Clear();
             _rdpKeyboardActive = false;
+            _rdpKeyboardSession = null;
             return;
         }
 
@@ -172,11 +179,12 @@ internal sealed class RdpViewportPresenter
             }
 
             var flags = RdpKeyboardInputMapper.BuildKeyFlags(scancode, isRelease: true, out scancode);
-            SendKey(vm, flags, scancode);
+            session.Send(new KeyInput(flags, scancode));
         }
 
         _pressedRdpKeys.Clear();
         _rdpKeyboardActive = false;
+        _rdpKeyboardSession = null;
     }
 
     /// <summary>
@@ -212,12 +220,17 @@ internal sealed class RdpViewportPresenter
         }
 
         var trackedScancode = (ushort)(scancode | (extended ? RdpKeyboardInputMapper.ExtendedScancodeBit : 0));
+        if (!isUp && _grabbedKeyboardSession != vm.SelectedSession) ReleaseGrabbedKeys();
+        var session = _grabbedKeyboardSession ?? vm.SelectedSession;
+        if (session == null) return false;
+        _grabbedKeyboardSession = session;
         var flags = RdpKeyboardInputMapper.BuildKeyFlags(trackedScancode, isUp, out var normalizedScancode);
-        SendKey(vm, flags, normalizedScancode);
+        session.Send(new KeyInput(flags, normalizedScancode));
 
         if (isUp)
         {
             _pressedGrabbedScancodes.Remove(trackedScancode);
+            if (_pressedGrabbedScancodes.Count == 0) _grabbedKeyboardSession = null;
         }
         else
         {
@@ -229,20 +242,22 @@ internal sealed class RdpViewportPresenter
 
     public void ReleaseGrabbedKeys()
     {
-        var vm = _getViewModel();
-        if (_pressedGrabbedScancodes.Count == 0 || vm == null)
+        var session = _grabbedKeyboardSession;
+        if (_pressedGrabbedScancodes.Count == 0 || session == null)
         {
             _pressedGrabbedScancodes.Clear();
+            _grabbedKeyboardSession = null;
             return;
         }
 
         foreach (var trackedScancode in _pressedGrabbedScancodes)
         {
             var flags = RdpKeyboardInputMapper.BuildKeyFlags(trackedScancode, isRelease: true, out var normalizedScancode);
-            SendKey(vm, flags, normalizedScancode);
+            session.Send(new KeyInput(flags, normalizedScancode));
         }
 
         _pressedGrabbedScancodes.Clear();
+        _grabbedKeyboardSession = null;
     }
 
     private bool ShouldHandleKeyboardEvent(object? source, object rdpImage)
@@ -255,8 +270,4 @@ internal sealed class RdpViewportPresenter
         return ReferenceEquals(source, rdpImage) || _rdpKeyboardActive;
     }
 
-    private static void SendKey(MainWindowViewModel vm, ushort flags, ushort scancode)
-    {
-        vm.SelectedSession?.Send(new KeyInput(flags, scancode));
-    }
 }

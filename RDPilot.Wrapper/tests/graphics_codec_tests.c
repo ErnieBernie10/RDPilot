@@ -11,6 +11,7 @@ static H264_CONTEXT* test_decoder_new(BOOL compressor)
 #define h264_context_new test_decoder_new
 #include "../freerdp_wrapper_graphics.c"
 #undef h264_context_new
+#include "../freerdp_wrapper_display.h"
 
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); return 1; } } while (0)
 
@@ -33,8 +34,104 @@ static UINT fake_decode(RdpgfxClientContext* context, const RDPGFX_SURFACE_COMMA
     return decode_result;
 }
 
+static UINT output_calls;
+static UINT refresh_calls;
+static BYTE output_allow;
+static RECTANGLE_16 output_area;
+static BOOL test_suppress_output(rdpContext* context, BYTE allow, const RECTANGLE_16* area)
+{
+    (void)context;
+    if ((allow != 0) != (area != NULL)) return FALSE;
+    output_calls++;
+    output_allow = allow;
+    if (area) output_area = *area;
+    return TRUE;
+}
+static BOOL test_refresh_rect(rdpContext* context, BYTE count, const RECTANGLE_16* areas)
+{
+    (void)context;
+    if (count != 1 || !areas || areas->right != 1279 || areas->bottom != 719) return FALSE;
+    refresh_calls++;
+    return TRUE;
+}
+static int test_output_visibility(void)
+{
+    freerdp instance = { 0 };
+    rdpContext context = { 0 };
+    rdpUpdate update = { 0 };
+    rdp_session first = { 0 };
+    rdp_session second = { 0 };
+    instance.context = &context;
+    context.update = &update;
+    context.settings = freerdp_settings_new(0);
+    CHECK(context.settings);
+    freerdp_settings_set_uint32(context.settings, FreeRDP_DesktopWidth, 1280);
+    freerdp_settings_set_uint32(context.settings, FreeRDP_DesktopHeight, 720);
+    update.SuppressOutput = test_suppress_output;
+    update.RefreshRect = test_refresh_rect;
+    InitializeCriticalSection(&first.resize_lock);
+    InitializeCriticalSection(&second.resize_lock);
+    second.instance = &instance;
+    rdp_session_set_output_enabled(&first, false);
+    CHECK(wrapper_display_process_output_pending(&first));
+    CHECK(first.output_state_pending && output_calls == 0);
+    first.instance = &instance;
+    CHECK(wrapper_display_process_output_pending(&first));
+    CHECK(first.output_state_pending && output_calls == 0);
+    first.output_received_frame = true;
+    CHECK(wrapper_display_process_output_pending(&first));
+    CHECK(output_calls == 1 && output_allow == 0 && first.output_suppressed_sent);
+    CHECK(!second.output_suppressed_sent);
+    rdp_session_set_output_enabled(&second, true);
+    CHECK(wrapper_display_process_output_pending(&second));
+    CHECK(output_calls == 1);
+    rdp_session_set_output_enabled(&first, true);
+    CHECK(wrapper_display_process_output_pending(&first));
+    CHECK(output_calls == 2 && output_allow == 1 && refresh_calls == 1);
+    CHECK(output_area.left == 0 && output_area.top == 0 && output_area.right == 1279 && output_area.bottom == 719);
+    rdp_session_set_output_enabled(&first, false);
+    rdp_session_set_output_enabled(&first, true);
+    CHECK(wrapper_display_process_output_pending(&first));
+    CHECK(output_calls == 2 && refresh_calls == 1);
+    DeleteCriticalSection(&first.resize_lock);
+    DeleteCriticalSection(&second.resize_lock);
+    freerdp_settings_free(context.settings);
+    return 0;
+}
+
+static int test_input_wakeup(void)
+{
+    rdp_session session = { 0 };
+    InitializeCriticalSection(&session.input_lock);
+    session.input_event = CreateEvent(NULL, TRUE, FALSE, NULL);
+    CHECK(session.input_event);
+    HANDLE unrelated = CreateEvent(NULL, TRUE, FALSE, NULL);
+    CHECK(unrelated);
+    HANDLE handles[] = { unrelated, session.input_event };
+    CHECK(WaitForMultipleObjects(2, handles, FALSE, 0) == WAIT_TIMEOUT);
+    for (UINT32 i = 0; i < 1000; i++)
+    {
+        rdp_session_send_keyboard_event(&session, 0, 0x1e);
+        rdp_session_send_mouse_event(&session, 0x800, 12, 34);
+        CHECK(WaitForMultipleObjects(2, handles, FALSE, 0) == WAIT_OBJECT_0 + 1);
+        CHECK(WaitForSingleObject(unrelated, 0) == WAIT_TIMEOUT);
+        input_batch batch;
+        take_pending_input(&session, &batch);
+        CHECK(batch.count == 2 && batch.dropped == 0);
+        CHECK(batch.events[0].type == INPUT_EVENT_KEYBOARD && batch.events[0].code == 0x1e);
+        CHECK(batch.events[1].type == INPUT_EVENT_MOUSE && batch.events[1].x == 12 && batch.events[1].y == 34);
+        CHECK(WaitForSingleObject(session.input_event, 0) == WAIT_TIMEOUT);
+    }
+    CloseHandle(unrelated);
+    CloseHandle(session.input_event);
+    DeleteCriticalSection(&session.input_lock);
+    return 0;
+}
+
 int main(void)
 {
+    CHECK(test_input_wakeup() == 0);
+    CHECK(test_output_visibility() == 0);
     rdpSettings* settings = freerdp_settings_new(0);
     CHECK(settings);
     bool real_decoder = wrapper_graphics_decoder_available();

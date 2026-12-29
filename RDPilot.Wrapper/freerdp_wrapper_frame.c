@@ -58,6 +58,7 @@ void wrapper_frame_notify(rdp_session* session, rdpGdi* gdi, INT32 dirty_x, INT3
 {
     if (!session || !session->callback || !gdi || !gdi->primary_buffer) return;
     if (gdi->width <= 0 || gdi->height <= 0) return;
+    session->output_received_frame = true;
 
     if (dirty_width <= 0 || dirty_height <= 0)
     {

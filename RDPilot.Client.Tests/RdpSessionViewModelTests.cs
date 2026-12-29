@@ -276,6 +276,22 @@ public sealed class RdpSessionViewModelTests
         using var context = new SessionTestContext();
         AvaloniaTestEnvironment.RunOnUiThread(() => { context.ViewModel.SuspendPresentation(); context.ViewModel.ResumePresentation(); });
         Assert.Equal(1, context.Native.FullFrameCount);
+        Assert.Equal([false, true], context.Native.OutputStates);
+    }
+
+    [Fact]
+    public void SuspendBeforeConnect_PreservesPauseUntilVisible()
+    {
+        using var context = new SessionTestContext(start: false);
+        AvaloniaTestEnvironment.RunOnUiThread(() =>
+        {
+            context.ViewModel.SuspendPresentation();
+            context.ViewModel.Start(context.Request);
+            context.ViewModel.SuspendPresentation();
+        });
+        Assert.Equal([false], context.Native.OutputStates);
+        AvaloniaTestEnvironment.RunOnUiThread(context.ViewModel.ResumePresentation);
+        Assert.Equal([false, true], context.Native.OutputStates);
     }
 
     [Fact]

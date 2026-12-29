@@ -178,6 +178,9 @@ internal static class NativeWrapper
     internal static extern void rdp_session_request_full_frame(IntPtr session);
 
     [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void rdp_session_set_output_enabled(IntPtr session, [MarshalAs(UnmanagedType.I1)] bool enabled);
+
+    [DllImport(LibName, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
     internal static extern bool rdp_session_present(
         IntPtr session,
