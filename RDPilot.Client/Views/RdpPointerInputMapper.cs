@@ -2,7 +2,7 @@ namespace RDPilot.Client.Views;
 
 internal static class RdpPointerInputMapper
 {
-    private const ushort PointerWheelNegativeFlag = 0x0100;
+    private const ushort WheelRotationMask = 0x01FF;
     private const int WheelDelta = 120;
 
     public const ushort PointerMoveFlag = 0x0800;
@@ -20,18 +20,10 @@ internal static class RdpPointerInputMapper
             return 0;
         }
 
-        var wheelDelta = (int)System.Math.Round(System.Math.Abs(delta) * WheelDelta);
-        if (wheelDelta == 0)
-        {
-            wheelDelta = 1;
-        }
-
-        ushort flags = (ushort)(wheelFlag | System.Math.Min(wheelDelta, 0xFF));
-        if (delta < 0)
-        {
-            flags |= PointerWheelNegativeFlag;
-        }
-
-        return flags;
+        // RDP encodes wheel rotation in the low 9 bits (WheelRotationMask) as signed two's complement.
+        var magnitude = (int)System.Math.Round(System.Math.Abs(delta) * WheelDelta);
+        magnitude = System.Math.Clamp(magnitude, 1, 0xFF);
+        var signedDelta = delta < 0 ? -magnitude : magnitude;
+        return (ushort)(wheelFlag | (signedDelta & WheelRotationMask));
     }
 }

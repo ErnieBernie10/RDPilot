@@ -15,15 +15,20 @@ public sealed class RdpPointerInputMapperTests
 
     [Theory]
     [InlineData(1.0, (ushort)0x0278)]
-    [InlineData(-0.5, (ushort)0x033C)]
-    public void BuildWheelFlags_EncodesMagnitudeAndDirection(double delta, ushort expected)
+    [InlineData(-1.0, (ushort)0x0388)]
+    [InlineData(-0.5, (ushort)0x03C4)]
+    [InlineData(5.0, (ushort)0x02FF)]
+    [InlineData(-5.0, (ushort)0x0301)]
+    public void BuildWheelFlags_EncodesSignedTwoComplementMagnitude(double delta, ushort expected)
     {
         Assert.Equal(expected, RdpPointerInputMapper.BuildWheelFlags(RdpPointerInputMapper.PointerWheelFlag, delta));
     }
 
-    [Fact]
-    public void BuildWheelFlags_UsesMinimumMagnitudeOfOne()
+    [Theory]
+    [InlineData(0.001, (ushort)0x0201)]
+    [InlineData(-0.001, (ushort)0x03FF)]
+    public void BuildWheelFlags_UsesMinimumMagnitudeOfOne(double delta, ushort expected)
     {
-        Assert.Equal((ushort)0x0201, RdpPointerInputMapper.BuildWheelFlags(RdpPointerInputMapper.PointerWheelFlag, 0.001));
+        Assert.Equal(expected, RdpPointerInputMapper.BuildWheelFlags(RdpPointerInputMapper.PointerWheelFlag, delta));
     }
 }
