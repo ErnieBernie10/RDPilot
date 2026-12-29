@@ -21,13 +21,13 @@
     </p>
     <p>Features:</p>
     <ul>
-      <li>Dynamic resolution that follows the client window as it is resized</li>
+      <li>Dynamic resolution that follows the client window, plus Direct, Scale, and Fit display modes</li>
       <li>Low-latency keyboard and mouse input with mouse-move coalescing</li>
-      <li>Multiple simultaneous sessions in tabs, with background sessions kept connected</li>
+      <li>Multiple simultaneous sessions in title-bar tabs, with background sessions kept connected</li>
       <li>Saved connection profiles, with passwords kept in the system keyring rather than on disk</li>
-      <li>Text clipboard synchronisation between the local and remote desktop</li>
+      <li>Clipboard synchronisation for text and files in both directions, and images from local to remote</li>
       <li>Per-connection and global quality settings for colour depth, compression, bitmap cache, connection type, and desktop visual effects</li>
-      <li>Certificate prompts with a persistent trust store</li>
+      <li>Remote Desktop Gateway support and certificate prompts with a persistent trust store</li>
     </ul>
     <p>
       Keyboard grab is not available on Linux, so shell chords such as Super or Alt+Tab act on
@@ -54,8 +54,24 @@
 
   <screenshots>
     <screenshot type="default">
-      <caption>Managing saved connection profiles</caption>
-      <image type="source" width="1202" height="792">https://raw.githubusercontent.com/ErnieBernie10/RDPilot/33517737969afd1f37914a36d05ee8d3a1acb053/docs/images/rdpilot-connections.png</image>
+      <caption>Multiple remote desktops open in tabs</caption>
+      <image type="source" width="1600" height="1052">https://raw.githubusercontent.com/ErnieBernie10/RDPilot/eebf51954bee6f4afc316dc8e15355266a2d4e81/docs/images/rdpilot-session.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Connection launcher</caption>
+      <image type="source" width="1600" height="1052">https://raw.githubusercontent.com/ErnieBernie10/RDPilot/eebf51954bee6f4afc316dc8e15355266a2d4e81/docs/images/rdpilot-launcher.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Connections panel over a running session</caption>
+      <image type="source" width="1600" height="1052">https://raw.githubusercontent.com/ErnieBernie10/RDPilot/eebf51954bee6f4afc316dc8e15355266a2d4e81/docs/images/rdpilot-connections-panel.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Connection editor with gateway and quality overrides</caption>
+      <image type="source" width="800" height="997">https://raw.githubusercontent.com/ErnieBernie10/RDPilot/eebf51954bee6f4afc316dc8e15355266a2d4e81/docs/images/rdpilot-connection-editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Default display and network quality settings</caption>
+      <image type="source" width="800" height="970">https://raw.githubusercontent.com/ErnieBernie10/RDPilot/eebf51954bee6f4afc316dc8e15355266a2d4e81/docs/images/rdpilot-settings.png</image>
     </screenshot>
   </screenshots>
 

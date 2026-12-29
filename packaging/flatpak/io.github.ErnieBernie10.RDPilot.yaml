@@ -126,7 +126,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/ErnieBernie10/RDPilot.git
-        commit: 64dff741deaedb82b8f401308ba1dd6416673f30
+        tag: v1.7.0
+        commit: eebf51954bee6f4afc316dc8e15355266a2d4e81
       - type: file
         path: build.sh
       - type: file
