@@ -109,8 +109,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/FreeRDP/FreeRDP.git
-        tag: '3.34.2'
-        commit: f7bb5b712d625c4213db35ec2b3d2688cf971ff7
+        tag: '3.35.1'
+        commit: 99feb58123c83346e5135378928383dd556ade0b
     cleanup:
       - /bin
 
@@ -126,8 +126,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/ErnieBernie10/RDPilot.git
-        tag: v1.3.0
-        commit: 4f751c41a681488dc1a44c8589d62bad08f25573
+        commit: 64dff741deaedb82b8f401308ba1dd6416673f30
       - type: file
         path: build.sh
       - type: file

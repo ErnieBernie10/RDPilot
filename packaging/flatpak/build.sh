@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=1.3.0
+VERSION=1.7.0
 
 rm -f NuGet.config
 
