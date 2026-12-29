@@ -196,6 +196,7 @@ struct rdp_session {
     size_t remote_requests_head;
     size_t remote_requests_count;
     UINT32 remote_generation;
+    bool clipboard_ready;
     bool remote_offers_text;
     bool remote_retry_pending;
     remote_request remote_retry;

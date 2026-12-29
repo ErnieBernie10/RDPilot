@@ -81,6 +81,7 @@ static void cleanup_instance(rdp_session* session)
     session->cliprdr = NULL;
     session->gfx = NULL;
     session->disp_ready = false;
+    session->clipboard_ready = false;
     EnterCriticalSection(&session->frame_lock);
     session->pending_frame = 0;
     LeaveCriticalSection(&session->frame_lock);
