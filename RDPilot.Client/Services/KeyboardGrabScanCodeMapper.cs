@@ -14,10 +14,19 @@ internal static class KeyboardGrabScanCodeMapper
     private const uint VirtualKeyNumLock = 0x90;
     private const uint VirtualKeyRightShift = 0xA1;
 
+    private const uint SyntheticAltGrLeftControlScanCode = 0x21D;
+
     private const ushort ScanCodeRightShift = 0x36;
     private const ushort ScanCodeSnapshot = 0x37;
     private const ushort ScanCodePause = 0x45;
     private const ushort ScanCodeNumLock = 0x45;
+
+    /// <summary>
+    /// Returns true for the synthetic Left Control event (scancode 0x21D) that Windows injects
+    /// before Right Alt (AltGr) on international keyboard layouts.
+    /// </summary>
+    public static bool IsSyntheticAltGrLeftControl(uint scanCode) =>
+        scanCode == SyntheticAltGrLeftControlScanCode;
 
     public static bool TryMapHookEvent(
         uint vkCode,
@@ -28,6 +37,13 @@ internal static class KeyboardGrabScanCodeMapper
         out bool isUp)
     {
         isUp = (flags & LowLevelKeyUp) != 0;
+        if (IsSyntheticAltGrLeftControl(scanCode))
+        {
+            scancode = 0;
+            extended = false;
+            return false;
+        }
+
         extended = (flags & LowLevelKeyExtended) != 0;
         scancode = (ushort)(scanCode & 0xFF);
 

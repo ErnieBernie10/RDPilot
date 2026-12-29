@@ -31,7 +31,8 @@ public partial class RdpViewportView : UserControl
             new ViewportResolutionService(),
             new ViewportResolutionUpdateScheduler(action => Dispatcher.UIThread.Post(action)),
             new PointerInputSender(() => (DataContext as MainWindowViewModel)?.SelectedSession,
-                () => RdpImage.Bounds.Size, action => Dispatcher.UIThread.Post(action)));
+                () => RdpImage.Bounds.Size, action => Dispatcher.UIThread.Post(action)),
+            OperatingSystem.IsWindows() ? WindowsAltGrDetector.IsSyntheticLeftControl : null);
         _clipboard = new ClipboardSync(
             () => TopLevel.GetTopLevel(this)?.Clipboard,
             CreateStorageItemsAsync,
