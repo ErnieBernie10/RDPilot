@@ -6,6 +6,7 @@ void wrapper_clipboard_attach(rdp_session* session, CliprdrClientContext* cliprd
 {
     if (!session) return;
     session->cliprdr = cliprdr;
+    session->clipboard_ready = false;
     if (!cliprdr) return;
     cliprdr->custom = session;
     cliprdr->ServerCapabilities = on_cliprdr_server_capabilities;
@@ -21,6 +22,7 @@ void wrapper_clipboard_detach(rdp_session* session)
 {
     if (!session) return;
     fail_remote_file_contents_requests(session);
+    session->clipboard_ready = false;
     session->cliprdr = NULL;
 }
 
@@ -864,9 +866,14 @@ UINT on_cliprdr_monitor_ready(CliprdrClientContext* context, const CLIPRDR_MONIT
     rdp_session* session = context ? (rdp_session*)context->custom : NULL;
     (void)monitorReady;
     printf("[CLIPRDR] monitor ready\n");
+    if (!session) return CHANNEL_RC_OK;
     reset_remote_requests(session);
     UINT rc = send_clipboard_capabilities(session);
     if (rc != CHANNEL_RC_OK) return rc;
+    session->clipboard_ready = true;
+    EnterCriticalSection(&session->clipboard_lock);
+    session->clipboard_format_pending = false;
+    LeaveCriticalSection(&session->clipboard_lock);
     return send_clipboard_format_list(session);
 }
 
@@ -1070,7 +1077,7 @@ UINT on_cliprdr_server_file_contents_response(CliprdrClientContext* context,
 
 bool process_pending_clipboard(rdp_session* session)
 {
-    if (!session || !session->cliprdr) return false;
+    if (!session || !session->cliprdr || !session->clipboard_ready) return false;
 
     const bool retried = session->remote_retry_pending;
     process_remote_retry(session);
