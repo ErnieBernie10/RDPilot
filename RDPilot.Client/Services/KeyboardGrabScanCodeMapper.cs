@@ -12,7 +12,9 @@ internal static class KeyboardGrabScanCodeMapper
     private const uint VirtualKeyPause = 0x13;
     private const uint VirtualKeySnapshot = 0x2C;
     private const uint VirtualKeyNumLock = 0x90;
+    private const uint VirtualKeyRightShift = 0xA1;
 
+    private const ushort ScanCodeRightShift = 0x36;
     private const ushort ScanCodeSnapshot = 0x37;
     private const ushort ScanCodePause = 0x45;
     private const ushort ScanCodeNumLock = 0x45;
@@ -46,6 +48,18 @@ internal static class KeyboardGrabScanCodeMapper
                 scancode = ScanCodeNumLock;
                 extended = false;
                 break;
+            case VirtualKeyRightShift:
+                // Windows WH_KEYBOARD_LL sets LLKHF_EXTENDED on Right Shift (0x36), but
+                // RDP_SCANCODE_RSHIFT is non-extended 0x36 (matches wfreerdp's wf_ll_kbd_proc).
+                // Servers such as KRDP drop extended 0x36 because it has no evdev mapping.
+                scancode = ScanCodeRightShift;
+                extended = false;
+                break;
+        }
+
+        if (scancode == ScanCodeRightShift)
+        {
+            extended = false;
         }
 
         return scancode != 0;

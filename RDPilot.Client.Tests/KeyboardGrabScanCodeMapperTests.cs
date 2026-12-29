@@ -11,6 +11,7 @@ public sealed class KeyboardGrabScanCodeMapperTests
     private const uint VirtualKeyLeftWindows = 0x5B;
     private const uint VirtualKeySnapshot = 0x2C;
     private const uint VirtualKeyPause = 0x13;
+    private const uint VirtualKeyRightShift = 0xA1;
 
     private const uint FlagExtended = 0x01;
     private const uint FlagUp = 0x80;
@@ -55,6 +56,24 @@ public sealed class KeyboardGrabScanCodeMapperTests
 
         Assert.Equal((ushort)0x45, scancode);
         Assert.False(extended);
+    }
+
+    [Fact]
+    public void TryMapHookEvent_RightShift_DropsExtendedFlag()
+    {
+        Assert.True(KeyboardGrabScanCodeMapper.TryMapHookEvent(
+            VirtualKeyRightShift, 0x36, FlagExtended, out var scancode, out var extended, out var isUp));
+
+        Assert.Equal((ushort)0x36, scancode);
+        Assert.False(extended);
+        Assert.False(isUp);
+
+        Assert.True(KeyboardGrabScanCodeMapper.TryMapHookEvent(
+            VirtualKeyRightShift, 0x36, FlagExtended | FlagUp, out scancode, out extended, out isUp));
+
+        Assert.Equal((ushort)0x36, scancode);
+        Assert.False(extended);
+        Assert.True(isUp);
     }
 
     [Fact]

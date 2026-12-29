@@ -265,7 +265,7 @@ public partial class RdpViewportView : UserControl
             return;
         }
 
-        e.Handled = _presenter.HandleKeyDown(e.Source, RdpImage, e.Key);
+        e.Handled = _presenter.HandleKeyDown(e.Source, RdpImage, e.Key, e.PhysicalKey);
     }
 
     private void OnKeyUp(object? sender, KeyEventArgs e)
@@ -275,7 +275,7 @@ public partial class RdpViewportView : UserControl
             return;
         }
 
-        e.Handled = _presenter.HandleKeyUp(e.Source, RdpImage, e.Key);
+        e.Handled = _presenter.HandleKeyUp(e.Source, RdpImage, e.Key, e.PhysicalKey);
     }
 
     private static bool IsLocallyHandledFullscreenKey(KeyEventArgs e)
