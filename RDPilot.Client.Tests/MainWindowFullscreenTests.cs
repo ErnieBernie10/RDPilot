@@ -65,23 +65,30 @@ public sealed class MainWindowFullscreenTests
     }
 
     [Fact]
-    public void FullscreenKeys_ToggleAndExitFullscreen()
+    public void FullscreenKeys_F11TogglesAndEscapeDoesNotExitFullscreen()
     {
         AvaloniaTestEnvironment.RunOnUiThread(() =>
         {
             var window = new MainWindow { WindowState = WindowState.Maximized };
             try
             {
-                var f11 = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F11 };
-                window.RaiseEvent(f11);
+                var f11Down = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F11 };
+                window.RaiseEvent(f11Down);
 
-                Assert.True(f11.Handled);
+                Assert.True(f11Down.Handled);
                 Assert.Equal(WindowState.FullScreen, window.WindowState);
 
                 var escape = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
                 window.RaiseEvent(escape);
 
-                Assert.True(escape.Handled);
+                Assert.False(escape.Handled);
+                Assert.Equal(WindowState.FullScreen, window.WindowState);
+
+                window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.F11 });
+                var f11Exit = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F11 };
+                window.RaiseEvent(f11Exit);
+
+                Assert.True(f11Exit.Handled);
                 Assert.Equal(WindowState.Maximized, window.WindowState);
             }
             finally
@@ -112,16 +119,26 @@ public sealed class MainWindowFullscreenTests
 
                 Assert.True(f11Up.Handled);
 
-                var escapeDown = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
+                var escapeDown = new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyDownEvent,
+                    Key = Key.Escape,
+                    Handled = true
+                };
                 window.RaiseEvent(escapeDown);
 
-                Assert.True(escapeDown.Handled);
-                Assert.Equal(WindowState.Maximized, window.WindowState);
+                Assert.False(escapeDown.Handled);
+                Assert.Equal(WindowState.FullScreen, window.WindowState);
 
-                var escapeUp = new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.Escape };
+                var escapeUp = new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyUpEvent,
+                    Key = Key.Escape,
+                    Handled = true
+                };
                 window.RaiseEvent(escapeUp);
 
-                Assert.True(escapeUp.Handled);
+                Assert.False(escapeUp.Handled);
             }
             finally
             {
@@ -373,41 +390,6 @@ public sealed class MainWindowFullscreenTests
                 window.RaiseEvent(nextPress);
                 Assert.True(nextPress.Handled);
                 Assert.Equal(WindowState.Maximized, window.WindowState);
-            }
-            finally
-            {
-                window.Close();
-            }
-        });
-    }
-
-    [Fact]
-    public void FullscreenEscapeAutoRepeat_ExitsOnceAndKeepsPressLocalUntilKeyUp()
-    {
-        AvaloniaTestEnvironment.RunOnUiThread(() =>
-        {
-            var window = new MainWindow { WindowState = WindowState.Maximized };
-            try
-            {
-                window.Show();
-                FindFullscreenToggleButton(window)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-
-                var firstDown = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
-                window.RaiseEvent(firstDown);
-                var repeatedDown = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
-                window.RaiseEvent(repeatedDown);
-
-                Assert.True(firstDown.Handled);
-                Assert.True(repeatedDown.Handled);
-                Assert.Equal(WindowState.Maximized, window.WindowState);
-
-                var keyUp = new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.Escape };
-                window.RaiseEvent(keyUp);
-                Assert.True(keyUp.Handled);
-
-                var escapeOutsideFullscreen = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
-                window.RaiseEvent(escapeOutsideFullscreen);
-                Assert.False(escapeOutsideFullscreen.Handled);
             }
             finally
             {
@@ -689,10 +671,6 @@ public sealed class MainWindowFullscreenTests
 
                 await Task.Delay(800);
                 Assert.True(toolbar.IsHitTestVisible);
-
-                // Escape belongs to the menu while it is open.
-                window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
-                Assert.Equal(WindowState.FullScreen, window.WindowState);
 
                 // Closing the menu returns focus to its button; that must not pin the toolbar.
                 toolbar.Child!.FindControl<Button>("MoreButton")!.Focus();

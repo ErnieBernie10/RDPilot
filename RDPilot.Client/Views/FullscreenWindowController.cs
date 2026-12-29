@@ -83,12 +83,6 @@ internal sealed class FullscreenWindowController : IDisposable
             Toggle();
             e.Handled = true;
         }
-        else if (_window.WindowState == WindowState.FullScreen && e.Key == Key.Escape && !_isMenuOpen)
-        {
-            _locallyHandledKeys.Add(e.Key);
-            SetFullscreen(false);
-            e.Handled = true;
-        }
     }
 
     internal void HandleKeyUp(KeyEventArgs e)
