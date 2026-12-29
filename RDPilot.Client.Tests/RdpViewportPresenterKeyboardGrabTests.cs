@@ -140,7 +140,54 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
         Assert.Empty(keyboardEvents);
     }
 
-    private (RdpViewportPresenter Presenter, List<(ushort Flags, ushort Code)> KeyboardEvents, object RdpImage) CreatePresenter()
+    [Fact]
+    public void HandleKeyDownAndUp_SkipsSyntheticAltGrLeftControl()
+    {
+        var isSynthetic = false;
+        var (presenter, keyboardEvents, rdpImage) = CreatePresenter(_ => isSynthetic);
+
+        // AltGr+Q on Windows: synthetic LeftCtrl down, RightAlt down, Q down/up, synthetic LeftCtrl up, RightAlt up.
+        isSynthetic = true;
+        Assert.True(presenter.HandleKeyDown(rdpImage, rdpImage, Key.LeftCtrl, PhysicalKey.ControlLeft));
+        isSynthetic = false;
+        Assert.True(presenter.HandleKeyDown(rdpImage, rdpImage, Key.RightAlt, PhysicalKey.AltRight));
+        Assert.True(presenter.HandleKeyDown(rdpImage, rdpImage, Key.Q, PhysicalKey.Q));
+        Assert.True(presenter.HandleKeyUp(rdpImage, rdpImage, Key.Q, PhysicalKey.Q));
+        isSynthetic = true;
+        Assert.True(presenter.HandleKeyUp(rdpImage, rdpImage, Key.LeftCtrl, PhysicalKey.ControlLeft));
+        isSynthetic = false;
+        Assert.True(presenter.HandleKeyUp(rdpImage, rdpImage, Key.RightAlt, PhysicalKey.AltRight));
+
+        Assert.Equal(
+            [
+                ((ushort)0x0100, (ushort)0x38),
+                ((ushort)0x0000, (ushort)0x10),
+                ((ushort)0x8000, (ushort)0x10),
+                ((ushort)0x8100, (ushort)0x38)
+            ],
+            keyboardEvents);
+    }
+
+    [Fact]
+    public void HandleKeyUp_SyntheticAltGrLeftControl_DoesNotReleaseHeldPhysicalLeftControl()
+    {
+        var isSynthetic = false;
+        var (presenter, keyboardEvents, rdpImage) = CreatePresenter(_ => isSynthetic);
+
+        Assert.True(presenter.HandleKeyDown(rdpImage, rdpImage, Key.LeftCtrl, PhysicalKey.ControlLeft));
+        isSynthetic = true;
+        Assert.True(presenter.HandleKeyDown(rdpImage, rdpImage, Key.LeftCtrl, PhysicalKey.ControlLeft));
+        Assert.True(presenter.HandleKeyUp(rdpImage, rdpImage, Key.LeftCtrl, PhysicalKey.ControlLeft));
+        isSynthetic = false;
+        keyboardEvents.Clear();
+
+        presenter.ReleasePressedRdpKeys();
+
+        Assert.Equal(((ushort)0x8000, (ushort)0x1D), Assert.Single(keyboardEvents));
+    }
+
+    private (RdpViewportPresenter Presenter, List<(ushort Flags, ushort Code)> KeyboardEvents, object RdpImage) CreatePresenter(
+        Func<bool, bool>? isSyntheticAltGrLeftControl = null)
     {
         var context = new SessionTestContext("Grab Test");
         context.ConnectStatus();
@@ -160,7 +207,8 @@ public sealed class RdpViewportPresenterKeyboardGrabTests : IDisposable
             () => { },
             new ViewportResolutionService(),
             new ViewportResolutionUpdateScheduler(),
-            new PointerInputSender(() => vm.SelectedSession, () => new Size(200, 200))));
+            new PointerInputSender(() => vm.SelectedSession, () => new Size(200, 200)),
+            isSyntheticAltGrLeftControl));
 
         return (presenter, nativeSession.KeyboardEvents, new object());
     }

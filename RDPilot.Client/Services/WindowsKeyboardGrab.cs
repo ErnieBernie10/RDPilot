@@ -118,6 +118,13 @@ internal sealed class WindowsKeyboardGrab : IKeyboardGrab
             var scanCode = (uint)Marshal.ReadInt32(lParam, 4);
             var hookFlags = (uint)Marshal.ReadInt32(lParam, 8);
 
+            if (KeyboardGrabScanCodeMapper.IsSyntheticAltGrLeftControl(scanCode))
+            {
+                // Suppress locally so the OS does not see an unmatched Left Control,
+                // without forwarding it to the remote session.
+                return SuppressKey;
+            }
+
             if (!KeyboardGrabScanCodeMapper.TryMapHookEvent(
                     virtualKeyCode,
                     scanCode,

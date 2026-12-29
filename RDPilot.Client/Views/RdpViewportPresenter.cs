@@ -8,12 +8,15 @@ namespace RDPilot.Client.Views;
 
 internal sealed class RdpViewportPresenter
 {
+    private const ushort LeftControlScancode = 0x1D;
+
     private readonly Func<MainWindowViewModel?> _getViewModel;
     private readonly Func<Size> _getViewportSize;
     private readonly Action _invalidateViewport;
     private readonly ViewportResolutionService _viewportResolutionService;
     private readonly ViewportResolutionUpdateScheduler _viewportResolutionUpdateScheduler;
     private readonly PointerInputSender _pointerInput;
+    private readonly Func<bool, bool> _isSyntheticAltGrLeftControl;
     private readonly HashSet<ushort> _pressedRdpScancodes = new();
     private readonly HashSet<ushort> _pressedGrabbedScancodes = new();
     private bool _rdpKeyboardActive;
@@ -26,7 +29,8 @@ internal sealed class RdpViewportPresenter
         Action invalidateViewport,
         ViewportResolutionService viewportResolutionService,
         ViewportResolutionUpdateScheduler viewportResolutionUpdateScheduler,
-        PointerInputSender pointerInput)
+        PointerInputSender pointerInput,
+        Func<bool, bool>? isSyntheticAltGrLeftControl = null)
     {
         _getViewModel = getViewModel;
         _getViewportSize = getViewportSize;
@@ -34,6 +38,7 @@ internal sealed class RdpViewportPresenter
         _viewportResolutionService = viewportResolutionService;
         _viewportResolutionUpdateScheduler = viewportResolutionUpdateScheduler;
         _pointerInput = pointerInput;
+        _isSyntheticAltGrLeftControl = isSyntheticAltGrLeftControl ?? (static _ => false);
     }
 
     public void HandleSessionRedrawRequested()
@@ -113,6 +118,11 @@ internal sealed class RdpViewportPresenter
             return false;
         }
 
+        if (trackedScancode == LeftControlScancode && _isSyntheticAltGrLeftControl(false))
+        {
+            return true;
+        }
+
         var vm = _getViewModel();
         if (vm == null)
         {
@@ -137,6 +147,11 @@ internal sealed class RdpViewportPresenter
         if (!RdpKeyboardInputMapper.TryMapKey(physicalKey, key, out var trackedScancode))
         {
             return false;
+        }
+
+        if (trackedScancode == LeftControlScancode && _isSyntheticAltGrLeftControl(true))
+        {
+            return true;
         }
 
         var vm = _getViewModel();
